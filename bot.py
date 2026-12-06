@@ -12,6 +12,7 @@ from dotenv import load_dotenv
 from groq import Groq
 from telethon import TelegramClient, events
 from telethon.errors import FloodWaitError
+from telethon.sessions import StringSession
 
 load_dotenv()
 
@@ -34,9 +35,10 @@ def parse_channel_id(raw: str) -> int:
     return 0
 
 
-# --- SOZLAMALAR (.env dan o'qiladi) ---
+# --- SOZLAMALAR (Environment / .env dan o'qiladi) ---
 API_ID: int = int((os.getenv("API_ID", "0").strip() or "0"))
 API_HASH: str = os.getenv("API_HASH", "").strip()
+SESSION_STRING: str = os.getenv("SESSION_STRING", "").strip()
 
 TARGET_CHANNEL_ID: int = parse_channel_id(os.getenv("TARGET_CHANNEL_ID", "0"))
 TARGET_CHANNEL_TITLE: str = (
@@ -63,17 +65,17 @@ for item in WATCH_CHATS_RAW.split(","):
     else:
       WATCH_USERNAMES.add(item.lower())
 
-SESSION_NAME: str = (
-    os.getenv("SESSION_NAME", "yuk_session").strip() or "yuk_session"
-)
-DB_PATH: str = os.getenv("DB_PATH", "yuk_posts.db").strip() or "yuk_posts.db"
+default_db = "/tmp/yuk_posts.db" if os.name != "nt" else "yuk_posts.db"
+DB_PATH: str = os.getenv("DB_PATH", default_db).strip() or default_db
 
 if not API_ID or not API_HASH:
-  raise RuntimeError("API_ID yoki API_HASH .env faylida ko'rsatilmagan!")
+  raise RuntimeError("API_ID yoki API_HASH sozlamalarda ko'rsatilmagan!")
+if not SESSION_STRING:
+  raise RuntimeError("SESSION_STRING sozlamalarda ko'rsatilmagan!")
 if not TARGET_CHANNEL_ID:
-  raise RuntimeError("TARGET_CHANNEL_ID .env faylida noto'g'ri yoki bo'sh!")
+  raise RuntimeError("TARGET_CHANNEL_ID noto'g'ri yoki bo'sh!")
 
-client = TelegramClient(SESSION_NAME, API_ID, API_HASH)
+client = TelegramClient(StringSession(SESSION_STRING), API_ID, API_HASH)
 groq_client = Groq(api_key=GROQ_API_KEY) if GROQ_API_KEY else None
 
 NAVBAT: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=2000)
@@ -83,6 +85,9 @@ _bg_tasks: set[asyncio.Task] = set()
 
 # --- BAZA (SQLite) ---
 def init_db() -> None:
+  db_dir = os.path.dirname(DB_PATH)
+  if db_dir:
+    os.makedirs(db_dir, exist_ok=True)
   conn = sqlite3.connect(DB_PATH)
   cur = conn.cursor()
   cur.execute("""
