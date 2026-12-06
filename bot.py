@@ -6,12 +6,14 @@ import logging
 import os
 import re
 import sqlite3
+import time
+import urllib.error
+import urllib.request
 from typing import Any
 
 from dotenv import load_dotenv
 from groq import Groq
 from telethon import TelegramClient, events
-from telethon.errors import FloodWaitError
 from telethon.sessions import StringSession
 
 load_dotenv()
@@ -20,7 +22,7 @@ logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s %(message)s",
 )
-logger = logging.getLogger("yuk_userbot_ai")
+logger = logging.getLogger("yolda_saralovchi")
 
 
 def parse_target_channel(raw: str) -> int | str:
@@ -33,23 +35,26 @@ def parse_target_channel(raw: str) -> int | str:
         return "@" + cleaned.split("/", 1)[1]
     while cleaned.startswith("--"):
         cleaned = "-" + cleaned[2:].lstrip("-")
+    if cleaned.isdigit() and not cleaned.startswith("-100"):
+        return int(f"-100{cleaned}")
     try:
         return int(cleaned)
     except ValueError:
         return cleaned
 
 
-# --- SOZLAMALAR (Environment / .env dan o'qiladi) ---
+# --- SOZLAMALAR ---
 API_ID: int = int((os.getenv("API_ID", "0").strip() or "0"))
 API_HASH: str = os.getenv("API_HASH", "").strip()
 SESSION_STRING: str = os.getenv("SESSION_STRING", "").strip()
 
-TARGET_CHANNEL_RAW: int | str = parse_target_channel(
+BOT_TOKEN: str = os.getenv("BOT_TOKEN", "").strip()
+TARGET_CHANNEL_ID: int | str = parse_target_channel(
     os.getenv("TARGET_CHANNEL_ID", "0")
 )
 TARGET_CHANNEL_TITLE: str = (
-    os.getenv("TARGET_CHANNEL_TITLE", "YO'LDA | PREMIUM").strip()
-    or "YO'LDA | PREMIUM"
+    os.getenv("TARGET_CHANNEL_TITLE", "YO'LDA PREMIUM").strip()
+    or "YO'LDA PREMIUM"
 )
 
 GROQ_API_KEY: str = os.getenv("GROQ_API_KEY", "").strip()
@@ -62,19 +67,21 @@ if not API_ID or not API_HASH:
     raise RuntimeError("API_ID yoki API_HASH sozlamalarda ko'rsatilmagan!")
 if not SESSION_STRING:
     raise RuntimeError("SESSION_STRING sozlamalarda ko'rsatilmagan!")
-if not TARGET_CHANNEL_RAW:
+if not BOT_TOKEN:
+    raise RuntimeError("BOT_TOKEN Environment Variables ga qo'shilmagan!")
+if not TARGET_CHANNEL_ID:
     raise RuntimeError("TARGET_CHANNEL_ID noto'g'ri yoki bo'sh!")
 
-client = TelegramClient(StringSession(SESSION_STRING), API_ID, API_HASH)
-groq_client = (
-    Groq(api_key=GROQ_API_KEY, max_retries=0) if GROQ_API_KEY else None
-)
+user_client = TelegramClient(StringSession(SESSION_STRING), API_ID, API_HASH)
+groq_client = Groq(api_key=GROQ_API_KEY, max_retries=0) if GROQ_API_KEY else None
 
-NAVBAT: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=3000)
+# Yo'lda Saralovchi bot navbatlari
+BOT_INBOX: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=5000)
+CHANNEL_OUTBOX: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=5000)
+
 _ai_semaphore = asyncio.Semaphore(1)
+_ai_cooldown_until: float = 0.0
 _bg_tasks: set[asyncio.Task] = set()
-_resolved_target_entity: Any = None
-_resolved_target_id: int | None = None
 
 
 # --- BAZA (SQLite) ---
@@ -89,8 +96,6 @@ def init_db() -> None:
         CREATE TABLE IF NOT EXISTS seen_posts (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             msg_hash TEXT UNIQUE,
-            raw_text TEXT,
-            source_link TEXT,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
         """
@@ -110,23 +115,20 @@ def is_duplicate(text: str) -> bool:
     return row is not None
 
 
-def mark_seen(text: str, source_link: str) -> None:
+def mark_seen(text: str) -> None:
     normalized = re.sub(r"\s+", " ", text.lower()).strip()
     msg_hash = hashlib.sha256(normalized.encode("utf-8")).hexdigest()
     conn = sqlite3.connect(DB_PATH)
     cur = conn.cursor()
     cur.execute(
-        """
-        INSERT OR IGNORE INTO seen_posts (msg_hash, raw_text, source_link)
-        VALUES (?, ?, ?)
-        """,
-        (msg_hash, text, source_link),
+        "INSERT OR IGNORE INTO seen_posts (msg_hash) VALUES (?)",
+        (msg_hash,),
     )
     conn.commit()
     conn.close()
 
 
-# --- FILTRLAR (FAQAT O'ZBEKISTON ICHIDAGI YUKLAR, CHEKLOVLARSIZ) ---
+# --- SARALASH (SORTIROVKA) LUG'ATLARI ---
 SPAM_MARKERS: tuple[str, ...] = (
     "aksiya",
     "kredit",
@@ -153,6 +155,7 @@ INTERNATIONAL_TITLE_MARKERS: tuple[str, ...] = (
     "xitoy",
     "мировые",
     "tir park",
+    "tirpark",
 )
 
 CARGO_KEYWORDS: tuple[str, ...] = (
@@ -191,43 +194,6 @@ CARGO_KEYWORDS: tuple[str, ...] = (
     "рейс",
     "qatnov",
     "қатнов",
-    "toshkent",
-    "toshken",
-    "samarqand",
-    "buxoro",
-    "andijon",
-    "farg'ona",
-    "fargona",
-    "namangan",
-    "navoiy",
-    "qarshi",
-    "termiz",
-    "jizzax",
-    "guliston",
-    "urganch",
-    "nukus",
-    "xorazm",
-    "qo'qon",
-    "marg'ilon",
-    "denov",
-    "sariosiyo",
-    "sarosiyo",
-    "sho'rchi",
-    "shurchi",
-    "oltinsoy",
-    "oltintsoy",
-    "oltinko'l",
-    "oltinkol",
-    "shahrisabz",
-    "zarafshon",
-    "chirchiq",
-    "olmaliq",
-    "angren",
-    "bekobod",
-    "yangiyo'l",
-    "urgut",
-    "kattaqo'rg'on",
-    "xiva",
     "доставка",
     "перевоз",
 )
@@ -393,6 +359,9 @@ UZ_CITY_ALIASES: dict[str, str] = {
     "сирдарё": "Sirdaryo",
     "vodiy": "Vodiy",
     "водий": "Vodiy",
+    "o'zbekiston": "O'zbekiston",
+    "узбекистан": "O'zbekiston",
+    "ўзбекистон": "O'zbekiston",
 }
 
 UZ_CITIES_KM: dict[tuple[str, str], int] = {
@@ -400,7 +369,7 @@ UZ_CITIES_KM: dict[tuple[str, str], int] = {
     ("toshkent", "buxoro"): 580,
     ("toshkent", "andijon"): 350,
     ("toshkent", "farg'ona"): 320,
-    ("toshkent", "namangan"): 250,
+    ("toshkent", "namangan"): 248,
     ("toshkent", "qarshi"): 520,
     ("toshkent", "termiz"): 680,
     ("toshkent", "jizzax"): 200,
@@ -459,71 +428,7 @@ def extract_weight(text: str) -> str:
     return f"{val} kub"
 
 
-def fast_uz_parse(text: str) -> dict[str, Any] | None:
-    lower = text.lower()
-    found_cities: list[tuple[int, str]] = []
-    for alias, canonical in UZ_CITY_ALIASES.items():
-        if alias in lower:
-            idx = lower.find(alias)
-            found_cities.append((idx, canonical))
-
-    if not found_cities:
-        return None
-
-    found_cities.sort(key=lambda x: x[0])
-    ordered: list[str] = []
-    for _, c in found_cities:
-        if c not in ordered:
-            ordered.append(c)
-
-    if len(ordered) >= 2:
-        from_city = ordered[0]
-        to_city = ordered[1]
-    else:
-        from_city = ordered[0]
-        to_city = "O'zbekiston"
-
-    phone = extract_phone(text)
-    weight = extract_weight(text)
-    km = estimate_uz_distance(from_city, to_city, 0)
-
-    return {
-        "is_valid": True,
-        "from_city": from_city,
-        "to_city": to_city,
-        "weight": weight,
-        "distance_km": km,
-        "phone": phone,
-    }
-
-
-def prefilter_text(text: str, chat_title: str = "") -> tuple[bool, str]:
-    clean = text.strip()
-    if len(clean) < 3:
-        return False, "matn juda qisqa"
-
-    title_lower = chat_title.lower()
-    for marker in INTERNATIONAL_TITLE_MARKERS:
-        if marker in title_lower:
-            return False, f"xalqaro kanal: '{marker}'"
-
-    lower = clean.lower()
-
-    for marker in SPAM_MARKERS:
-        if marker in lower:
-            return False, f"reklama/boshqa belgi: '{marker}'"
-
-    foreign = has_foreign_place(clean)
-    if foreign:
-        return False, f"xorijiy manzil/xalqaro belgi: '{foreign}'"
-
-    if not any(kw in lower for kw in CARGO_KEYWORDS):
-        return False, "yuk/mashina so'zi topilmadi"
-
-    return True, "ok"
-
-
-def estimate_uz_distance(from_city: str, to_city: str, ai_km: int) -> int:
+def estimate_uz_distance(from_city: str, to_city: str, ai_km: int = 0) -> int:
     if ai_km and ai_km > 0:
         return ai_km
     a = from_city.lower().strip()
@@ -540,153 +445,123 @@ def estimate_uz_distance(from_city: str, to_city: str, ai_km: int) -> int:
     return 0
 
 
-def is_uzbekistan_only(data: dict[str, Any], raw_text: str) -> bool:
-    if not data.get("is_valid"):
-        return False
+def local_sort_uz_cargo(text: str) -> dict[str, Any] | None:
+    clean = text.strip()
+    if len(clean) < 4:
+        return None
 
-    from_c = str(data.get("from_city", "")).strip()
-    to_c = str(data.get("to_city", "")).strip()
-    if not from_c or not to_c:
-        return False
+    lower = clean.lower()
+    if any(m in lower for m in SPAM_MARKERS):
+        return None
+    if has_foreign_place(clean):
+        return None
 
-    if has_foreign_place(f"{from_c} {to_c} {raw_text}"):
-        return False
+    found_cities: list[tuple[int, str]] = []
+    for alias, canonical in UZ_CITY_ALIASES.items():
+        if alias in lower:
+            found_cities.append((lower.find(alias), canonical))
 
-    return True
+    if not found_cities:
+        return None
+
+    has_cargo_word = any(kw in lower for kw in CARGO_KEYWORDS)
+    if not has_cargo_word and len(found_cities) < 2:
+        return None
+
+    found_cities.sort(key=lambda x: x[0])
+    ordered: list[str] = []
+    for _, c in found_cities:
+        if c not in ordered:
+            ordered.append(c)
+
+    from_city = ordered[0]
+    to_city = ordered[1] if len(ordered) >= 2 else "O'zbekiston"
+
+    return {
+        "from_city": from_city,
+        "to_city": to_city,
+        "weight": extract_weight(clean),
+        "distance_km": estimate_uz_distance(from_city, to_city),
+        "phone": extract_phone(clean),
+    }
 
 
-# --- AI TAHLIL (GROQ - allam-2-7b, kam murojaat va tezkor kutish) ---
-def build_ai_prompt(raw_text: str) -> str:
-    return f"""Sen O'zbekiston ichidagi yuk tashish e'lonlarini ajratuvchi sun'iy intellektsan.
-Vazifang: berilgan e'lon O'zbekiston ichidagi qatnov/yuk ekanini aniqlash va faqat JSON qaytarish.
+async def ai_sort_uz_cargo(raw_text: str) -> dict[str, Any] | None:
+    global _ai_cooldown_until
+    if not groq_client:
+        return None
+    if time.monotonic() < _ai_cooldown_until:
+        return None
 
-QOIDALAR:
-1. Agar yuk O'zbekistondan tashqariga yoki chet eldan bo'lsa (Rossiya, Moskva, Qozog'iston, Olmaota, Turkiya, Istanbul, Xitoy, Qirg'iziston, Tojikiston, Yevropa, Xalqaro) — "is_valid": false qil!
-2. O'zbekiston ichidagi yuk/qatnov/transport e'lonlari ("is_valid": true) o'taversin (telefon raqam shart emas).
-3. Faqat reklama/aksiya/kredit/ijara bo'lsa — "is_valid": false qil.
-4. "from_city" va "to_city": O'zbekiston manzilini yoz (masalan: "Toshkent", "Namangan", "O'zbekiston").
-5. "weight": og'irlik bo'lsa yoz, bo'lmasa "".
-6. "distance_km": masofa raqami, noma'lum bo'lsa 0.
-7. "phone": telefon raqam bo'lsa +998XXXXXXXXX, bo'lmasa "".
+    prompt = f"""Sen "Yo'lda Saralovchi" botining yordamchisisan.
+Berilgan matn O'zbekiston ichidagi yuk/qatnov e'loni bo'lsa "is_uz_cargo": true, aks holda false qaytar.
+Chet el/xorij/xalqaro yuk bo'lsa "is_uz_cargo": false qil!
 
 Faqat JSON qaytar:
 {{
-  "is_valid": true,
+  "is_uz_cargo": true,
   "from_city": "Toshkent",
-  "to_city": "Namangan",
+  "to_city": "Samarqand",
   "weight": "",
-  "distance_km": 248,
+  "distance_km": 300,
   "phone": ""
 }}
 
 Matn:
-\"\"\"{raw_text[:800]}\"\"\""""
-
-
-def parse_ai_json(content: str) -> dict[str, Any] | None:
-    try:
-        match = re.search(r"\{.*\}", content, re.DOTALL)
-        if not match:
-            return None
-        return json.loads(match.group(0))
-    except Exception:
-        return None
-
-
-async def analyze_with_ai(raw_text: str, chat_title: str) -> dict[str, Any] | None:
-    if not groq_client:
-        return None
-
-    prompt = build_ai_prompt(raw_text)
+\"\"\"{raw_text[:500]}\"\"\""""
 
     async with _ai_semaphore:
+        if time.monotonic() < _ai_cooldown_until:
+            return None
         try:
             resp = await asyncio.to_thread(
                 groq_client.chat.completions.create,
                 model=MODEL_NAME,
                 messages=[{"role": "user", "content": prompt}],
                 temperature=0.1,
-                max_tokens=300,
+                max_tokens=200,
             )
             content = (resp.choices[0].message.content or "").strip()
-            parsed = parse_ai_json(content)
-            await asyncio.sleep(0.2)
-            if parsed is not None:
-                return parsed
-            logger.warning(
-                f"[{chat_title}] AI JSON o'qilmadi ({MODEL_NAME}): {content[:120]}"
-            )
+            m = re.search(r"\{.*\}", content, re.DOTALL)
+            if not m:
+                return None
+            data = json.loads(m.group(0))
+            if not data.get("is_uz_cargo"):
+                return None
+            from_c = str(data.get("from_city", "")).strip()
+            to_c = str(data.get("to_city", "")).strip()
+            if not from_c or not to_c:
+                return None
+            if has_foreign_place(f"{from_c} {to_c} {raw_text}"):
+                return None
+            return {
+                "from_city": from_c,
+                "to_city": to_c,
+                "weight": str(data.get("weight", "")).strip() or extract_weight(raw_text),
+                "distance_km": estimate_uz_distance(
+                    from_c, to_c, int(data.get("distance_km") or 0)
+                ),
+                "phone": str(data.get("phone", "")).strip() or extract_phone(raw_text),
+            }
         except Exception as e:
-            err_str = str(e)
-            if "429" in err_str:
-                logger.warning("⏳ Groq 429 limit: 1.5s pauza...")
-                await asyncio.sleep(1.5)
-            else:
-                logger.error(f"❌ [{chat_title}] AI xatosi ({MODEL_NAME}): {err_str}")
-                await asyncio.sleep(0.3)
-
-    return None
+            if "429" in str(e):
+                _ai_cooldown_until = time.monotonic() + 20.0
+                logger.warning("⏳ AI limit vaqtincha to'ldi, bot lokal saralash bilan davom etadi.")
+            return None
 
 
-# --- KANALNI ANIQLASH VA YUBORISH ---
-async def resolve_target_entity() -> Any:
-    global _resolved_target_entity, _resolved_target_id
-    if _resolved_target_entity is not None:
-        return _resolved_target_entity
-
-    candidates: list[Any] = [TARGET_CHANNEL_RAW]
-    if isinstance(TARGET_CHANNEL_RAW, int) and TARGET_CHANNEL_RAW > 0:
-        candidates.append(int(f"-100{TARGET_CHANNEL_RAW}"))
-
-    for cand in candidates:
-        try:
-            ent = await client.get_entity(cand)
-            _resolved_target_entity = ent
-            _resolved_target_id = getattr(ent, "id", None)
-            return ent
-        except Exception:
-            continue
-
-    try:
-        dialogs = await client.get_dialogs(limit=250)
-        for d in dialogs:
-            ent = d.entity
-            eid = getattr(ent, "id", None)
-            uname = (getattr(ent, "username", None) or "").lower()
-            if isinstance(TARGET_CHANNEL_RAW, str) and TARGET_CHANNEL_RAW.startswith("@"):
-                if uname == TARGET_CHANNEL_RAW.lstrip("@").lower():
-                    _resolved_target_entity = ent
-                    _resolved_target_id = eid
-                    return ent
-            elif isinstance(TARGET_CHANNEL_RAW, int):
-                raw_str = str(TARGET_CHANNEL_RAW)
-                stripped = raw_str[4:] if raw_str.startswith("-100") else raw_str.lstrip("-")
-                if eid is not None and str(eid) == stripped:
-                    _resolved_target_entity = ent
-                    _resolved_target_id = eid
-                    return ent
-    except Exception as e:
-        logger.error(f"❌ Dialoglarni o'qishda xato: {e}")
-
-    return TARGET_CHANNEL_RAW
-
-
-# --- POST FORMATLASH ---
-def format_post(
-    data: dict[str, Any], raw_text: str, source_link: str = ""
-) -> str:
+# --- KANAL POST FORMATI ---
+def format_post(data: dict[str, Any], raw_text: str, source_link: str = "") -> str:
     from_city = html.escape(str(data.get("from_city", "")).strip())
     to_city = html.escape(str(data.get("to_city", "")).strip())
     weight = html.escape(str(data.get("weight", "")).strip())
-    raw_km = int(data.get("distance_km") or 0)
-    distance = estimate_uz_distance(from_city, to_city, raw_km)
-
-    phone_raw = str(data.get("phone", "")).strip() or extract_phone(raw_text)
-    phone = html.escape(phone_raw)
+    distance = int(data.get("distance_km") or 0)
+    phone = html.escape(str(data.get("phone", "")).strip())
     clean_raw = html.escape(raw_text.strip())
 
     lines = [
-        f"🚛 🅿️ <b>{html.escape(TARGET_CHANNEL_TITLE)} · ✅ O'ZBEKISTON YUKLARI</b>",
+        f"🚛 🅿️ <b>{html.escape(TARGET_CHANNEL_TITLE)} · ✅</b>",
+        "<b>BIRINCHI QO'L YUK</b>",
         "",
         f"🧭 <b>{from_city} ➡️ {to_city}</b>",
     ]
@@ -724,91 +599,116 @@ def build_source_link(event: events.NewMessage.Event) -> str:
     return ""
 
 
-# --- NAVBAT ISHLOVCHISI (~0.8 SONIYA ORALIQDA) ---
-async def navbat_ishlovchi() -> None:
-    while True:
-        item = await NAVBAT.get()
+# --- BOT API (YO'LDA SARALOVCHI BOT) ---
+def _bot_api_post(method: str, payload: dict[str, Any]) -> tuple[bool, int, str]:
+    url = f"https://api.telegram.org/bot{BOT_TOKEN}/{method}"
+    data_bytes = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=data_bytes,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            body = json.loads(resp.read().decode("utf-8"))
+            if body.get("ok"):
+                return True, 0, "ok"
+            return False, 0, str(body)
+    except urllib.error.HTTPError as e:
+        err_body = e.read().decode("utf-8", errors="ignore")
         try:
-            target = await resolve_target_entity()
-            while True:
-                try:
-                    await client.send_message(
-                        entity=target,
-                        message=item["text"],
-                        parse_mode="html",
-                        link_preview=False,
-                    )
-                    logger.info(f"✅ YUBORILDI [{item['chat_title']}]")
-                    break
-                except FloodWaitError as e:
-                    wait_sec = int(e.seconds) + 1
-                    logger.warning(f"⏳ Telegram Flood kutish: {wait_sec}s...")
-                    await asyncio.sleep(wait_sec)
-                except Exception as e:
-                    err_str = str(e)
-                    m = re.search(
-                        r"retry after (\d+)|wait of (\d+) seconds", err_str, re.IGNORECASE
-                    )
-                    if m:
-                        sec = int(m.group(1) or m.group(2)) + 1
-                        logger.warning(f"⏳ Telegram Flood kutish: {sec}s...")
-                        await asyncio.sleep(sec)
-                    else:
-                        logger.error(f"❌ [{item['chat_title']}] Telegram xatosi: {err_str}")
-                        break
+            parsed = json.loads(err_body)
+            retry_after = int(parsed.get("parameters", {}).get("retry_after", 0))
+            return False, retry_after, parsed.get("description", err_body)
+        except Exception:
+            return False, 0, err_body
+    except Exception as e:
+        return False, 0, str(e)
 
-            await asyncio.sleep(0.8)
+
+async def send_via_sorter_bot(chat_id: int | str, text: str) -> bool:
+    while True:
+        ok, retry_after, desc = await asyncio.to_thread(
+            _bot_api_post,
+            "sendMessage",
+            {
+                "chat_id": chat_id,
+                "text": text,
+                "parse_mode": "HTML",
+                "disable_web_page_preview": True,
+            },
+        )
+        if ok:
+            return True
+        if retry_after > 0:
+            logger.warning(f"⏳ Bot Flood kutish: {retry_after}s...")
+            await asyncio.sleep(retry_after + 1)
+        else:
+            logger.error(f"❌ Bot yuborish xatosi: {desc}")
+            return False
+
+
+# --- YO'LDA SARALOVCHI BOT ISHLOVCHILARI ---
+async def yolda_saralovchi_worker() -> None:
+    """Userbotdan kelgan xabarlarni saralab, faqat O'zbekiston yuklarini navbatga qo'yadi."""
+    while True:
+        item = await BOT_INBOX.get()
+        try:
+            raw_text: str = item["text"]
+            chat_title: str = item["chat_title"]
+            source_link: str = item["source_link"]
+
+            if is_duplicate(raw_text):
+                continue
+
+            sorted_data = local_sort_uz_cargo(raw_text)
+            if not sorted_data:
+                sorted_data = await ai_sort_uz_cargo(raw_text)
+
+            if not sorted_data:
+                continue
+
+            post_text = format_post(sorted_data, raw_text, source_link=source_link)
+            mark_seen(raw_text)
+
+            if not CHANNEL_OUTBOX.full():
+                await CHANNEL_OUTBOX.put({
+                    "text": post_text,
+                    "chat_title": chat_title,
+                })
         finally:
-            NAVBAT.task_done()
+            BOT_INBOX.task_done()
 
 
-async def process_message(
-    raw_text: str, chat_title: str, source_link: str
-) -> None:
-    passed, reason = prefilter_text(raw_text, chat_title=chat_title)
-    if not passed:
-        logger.info(f"⏭ O'TMADI [{chat_title}]: {reason}")
-        return
+async def channel_sender_worker() -> None:
+    """Saralangan O'zbekiston yuklarini kanalga yuboradi."""
+    while True:
+        item = await CHANNEL_OUTBOX.get()
+        try:
+            sent = await send_via_sorter_bot(TARGET_CHANNEL_ID, item["text"])
+            if sent:
+                logger.info(f"✅ YO'LDA SARALOVCHI KANALGA TASHLADI [{item['chat_title']}]")
+            await asyncio.sleep(0.5)
+        finally:
+            CHANNEL_OUTBOX.task_done()
 
-    if is_duplicate(raw_text):
-        logger.info(f"⏭ O'TMADI [{chat_title}]: takroriy e'lon (oldin yuborilgan)")
-        return
 
-    post_data = fast_uz_parse(raw_text)
-    if not post_data:
-        ai_data = await analyze_with_ai(raw_text, chat_title)
-        if not ai_data or not is_uzbekistan_only(ai_data, raw_text):
-            logger.info(
-                f"⏭ O'TMADI [{chat_title}]: O'zbekiston ichidagi yuk emas"
-            )
-            return
-        post_data = ai_data
-
-    post_text = format_post(post_data, raw_text, source_link=source_link)
-    mark_seen(raw_text, source_link)
-
-    if not NAVBAT.full():
-        await NAVBAT.put({
-            "text": post_text,
+async def forward_to_sorter_bot(raw_text: str, chat_title: str, source_link: str) -> None:
+    if not BOT_INBOX.full():
+        await BOT_INBOX.put({
+            "text": raw_text,
             "chat_title": chat_title,
+            "source_link": source_link,
         })
-    else:
-        logger.warning(f"⚠️ [{chat_title}] Navbat to'la, xabar o'tkazildi.")
 
 
-@client.on(events.NewMessage(incoming=True))
+@user_client.on(events.NewMessage(incoming=True))
 async def new_msg_handler(event: events.NewMessage.Event) -> None:
     if not event.is_group and not event.is_channel:
         return
 
-    chat_id = event.chat_id
-    if _resolved_target_id is not None and chat_id is not None:
-        raw_ev = str(chat_id)
-        stripped_ev = raw_ev[4:] if raw_ev.startswith("-100") else raw_ev.lstrip("-")
-        if stripped_ev == str(_resolved_target_id):
-            return
-
-    chat_title = str(chat_id)
+    chat_title = str(event.chat_id)
     try:
         chat = await event.get_chat()
         if chat:
@@ -816,26 +716,27 @@ async def new_msg_handler(event: events.NewMessage.Event) -> None:
     except Exception:
         pass
 
+    title_lower = chat_title.lower()
+    if any(m in title_lower for m in INTERNATIONAL_TITLE_MARKERS):
+        return
+
     text = (event.message.message or "").strip()
     if not text:
         return
 
     source_link = build_source_link(event)
-
-    task = asyncio.create_task(process_message(text, chat_title, source_link))
+    task = asyncio.create_task(forward_to_sorter_bot(text, chat_title, source_link))
     _bg_tasks.add(task)
     task.add_done_callback(_bg_tasks.discard)
 
 
 async def main() -> None:
     init_db()
-    await client.start()
-    await resolve_target_entity()
-    asyncio.create_task(navbat_ishlovchi())
-    print(
-        f"🚀 Userbot ishga tushdi | Model: {MODEL_NAME} | Tezkor O'zbekiston yuklari"
-    )
-    await client.run_until_disconnected()
+    await user_client.start()
+    asyncio.create_task(yolda_saralovchi_worker())
+    asyncio.create_task(channel_sender_worker())
+    print("🚀 Yo'lda Saralovchi (@yolda_saralovchi_bot) + Userbot ishga tushdi")
+    await user_client.run_until_disconnected()
 
 
 if __name__ == "__main__":
