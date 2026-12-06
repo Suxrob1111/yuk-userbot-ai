@@ -144,6 +144,8 @@ SPAM_MARKERS: tuple[str, ...] = (
 CARGO_KEYWORDS: tuple[str, ...] = (
     "yuk",
     "юк",
+    "gruz",
+    "груз",
     "mashina",
     "машина",
     "fura",
@@ -177,43 +179,6 @@ CARGO_KEYWORDS: tuple[str, ...] = (
     "рейс",
     "qatnov",
     "қатнов",
-    "toshkent",
-    "toshken",
-    "samarqand",
-    "buxoro",
-    "andijon",
-    "farg'ona",
-    "fargona",
-    "namangan",
-    "navoiy",
-    "qarshi",
-    "termiz",
-    "jizzax",
-    "guliston",
-    "urganch",
-    "nukus",
-    "xorazm",
-    "qo'qon",
-    "marg'ilon",
-    "denov",
-    "sariosiyo",
-    "sarosiyo",
-    "sho'rchi",
-    "shurchi",
-    "oltinsoy",
-    "oltintsoy",
-    "oltinko'l",
-    "oltinkol",
-    "shahrisabz",
-    "zarafshon",
-    "chirchiq",
-    "olmaliq",
-    "angren",
-    "bekobod",
-    "yangiyo'l",
-    "urgut",
-    "kattaqo'rg'on",
-    "xiva",
     "доставка",
     "перевоз",
 )
@@ -278,10 +243,50 @@ FOREIGN_PLACES: tuple[str, ...] = (
     "европа",
     "polsha",
     "germaniya",
+    "fransiya",
+    "italiya",
+    "chexiya",
+    "ruminiya",
+    "latviya",
+    "litva",
+    "ukraina",
+    "киев",
+    "kyiv",
+    "грузия",
+    "gruziya",
+    "tbilisi",
+    "tiflis",
+    "armeniya",
+    "ереван",
+    "yerevan",
+    "eron",
+    "иран",
+    "tehron",
+    "tehran",
+    "afg'oniston",
+    "афганистан",
+    "kabul",
+    "кабул",
+    "hindiston",
+    "индия",
+    "dubay",
+    "dubai",
+    "оаэ",
+    "uae",
+    "saudiya",
+    "саудовская аравия",
+    "koreya",
+    "корея",
+    "seul",
+    "сеул",
     "evraziya",
     "евразия",
     "xalqaro",
     "международн",
+    "международный",
+    "международная",
+    "международные",
+    "international",
     "sng",
     "снг",
 )
@@ -370,6 +375,82 @@ UZ_CITY_ALIASES: dict[str, str] = {
     "шаҳрисабз": "Shahrisabz",
     "zarafshon": "Zarafshon",
     "зарафшон": "Zarafshon",
+    "parkent": "Parkent",
+    "piskent": "Piskent",
+    "chinoz": "Chinoz",
+    "zangiota": "Zangiota",
+    "qibray": "Qibray",
+    "g'azalkent": "G'azalkent",
+    "gazalkent": "G'azalkent",
+    "bulung'ur": "Bulung'ur",
+    "bulungur": "Bulung'ur",
+    "jomboy": "Jomboy",
+    "ishtixon": "Ishtixon",
+    "narpay": "Narpay",
+    "payariq": "Payariq",
+    "pastdarg'om": "Pastdarg'om",
+    "pastdargom": "Pastdarg'om",
+    "toyloq": "Toyloq",
+    "g'ijduvon": "G'ijduvon",
+    "gijduvon": "G'ijduvon",
+    "vobkent": "Vobkent",
+    "romitan": "Romitan",
+    "qorako'l": "Qorako'l",
+    "qorako'l": "Qorako'l",
+    "qorakol": "Qorako'l",
+    "shofirkon": "Shofirkon",
+    "olot": "Olot",
+    "kogon": "Kogon",
+    "g'uzor": "G'uzor",
+    "guzor": "G'uzor",
+    "koson": "Koson",
+    "chiroqchi": "Chiroqchi",
+    "kitob": "Kitob",
+    "muborak": "Muborak",
+    "yakkabog'": "Yakkabog'",
+    "yakkabog": "Yakkabog'",
+    "quva": "Quva",
+    "rishton": "Rishton",
+    "oltiariq": "Oltiariq",
+    "beshariq": "Beshariq",
+    "dang'ara": "Dang'ara",
+    "dangara": "Dang'ara",
+    "toshloq": "Toshloq",
+    "uchko'prik": "Uchko'prik",
+    "uchkoprik": "Uchko'prik",
+    "qo'shtepa": "Qo'shtepa",
+    "qoshtepa": "Qo'shtepa",
+    "chust": "Chust",
+    "pop": "Pop",
+    "chortoq": "Chortoq",
+    "kosonsoy": "Kosonsoy",
+    "uchqo'rg'on": "Uchqo'rg'on",
+    "uchqorgon": "Uchqo'rg'on",
+    "to'raqo'rg'on": "To'raqo'rg'on",
+    "toraqorgon": "To'raqo'rg'on",
+    "shahrixon": "Shahrixon",
+    "baliqchi": "Baliqchi",
+    "xo'jaobod": "Xo'jaobod",
+    "boysun": "Boysun",
+    "jarqo'rg'on": "Jarqo'rg'on",
+    "jarqorgon": "Jarqo'rg'on",
+    "sherobod": "Sherobod",
+    "qumqo'rg'on": "Qumqo'rg'on",
+    "qumqorgon": "Qumqo'rg'on",
+    "zomin": "Zomin",
+    "baxmal": "Baxmal",
+    "do'stlik": "Do'stlik",
+    "dostlik": "Do'stlik",
+    "paxtakor": "Paxtakor",
+    "yangiyer": "Yangiyer",
+    "karmana": "Karmana",
+    "uchquduq": "Uchquduq",
+    "qo'ng'irot": "Qo'ng'irot",
+    "qongirot": "Qo'ng'irot",
+    "beruniy": "Beruniy",
+    "to'rtko'l": "To'rtko'l",
+    "tortkol": "To'rtko'l",
+    "xo'jayli": "Xo'jayli",
 }
 
 UZ_CITIES_KM: dict[tuple[str, str], int] = {
@@ -402,9 +483,45 @@ UZ_CITIES_KM: dict[tuple[str, str], int] = {
 def has_foreign_place(text: str) -> str | None:
     lower = text.lower()
     for place in FOREIGN_PLACES:
-        if re.search(rf"(?<![a-zа-яёўқғҳ]){re.escape(place)}(?![a-zа-яёўқғҳ])", lower):
+        if re.search(rf"(?<!\w){re.escape(place)}(?!\w)", lower):
             return place
     return None
+
+
+def has_uzbek_place(text: str) -> bool:
+    lower = text.lower()
+    return any(
+        re.search(rf"(?<!\w){re.escape(alias)}", lower)
+        for alias in UZ_CITY_ALIASES
+    )
+
+
+def has_cargo_keyword(text: str) -> bool:
+    lower = text.lower()
+    suffixes = (
+        "lar",
+        "ler",
+        "ni",
+        "ga",
+        "ka",
+        "dan",
+        "tan",
+        "da",
+        "ta",
+        "ning",
+        "li",
+        "lik",
+        "siz",
+        "si",
+    )
+    suffix_pattern = "|".join(suffixes)
+    return any(
+        re.search(
+            rf"(?<!\w){re.escape(keyword)}(?:{suffix_pattern})?(?!\w)",
+            lower,
+        )
+        for keyword in CARGO_KEYWORDS
+    )
 
 
 def extract_phone(text: str) -> str:
@@ -489,7 +606,10 @@ def prefilter_text(text: str) -> tuple[bool, str]:
     if foreign:
         return False, f"xorijiy manzil/xalqaro belgi: '{foreign}'"
 
-    if not any(kw in lower for kw in CARGO_KEYWORDS):
+    if not has_uzbek_place(clean):
+        return False, "O'zbekiston shahri/tumani topilmadi"
+
+    if not has_cargo_keyword(lower):
         return False, "yuk/mashina so'zi topilmadi"
 
     return True, "ok"
