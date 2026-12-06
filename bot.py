@@ -132,7 +132,7 @@ def mark_seen(text: str, source_link: str) -> None:
     conn.close()
 
 
-# --- FILTRLAR (FAQAT O'ZBEKISTON ICHIDAGI YUKLAR, RAQAM SHART EMAS) ---
+# --- FILTRLAR (FAQAT O'ZBEKISTON ICHIDAGI YUKLAR) ---
 SPAM_MARKERS: tuple[str, ...] = (
     "aksiya",
     "kredit",
@@ -175,6 +175,8 @@ CARGO_KEYWORDS: tuple[str, ...] = (
     "догруз",
     "reys",
     "рейс",
+    "qatnov",
+    "қатнов",
     "toshkent",
     "toshken",
     "samarqand",
@@ -204,6 +206,14 @@ CARGO_KEYWORDS: tuple[str, ...] = (
     "oltinkol",
     "shahrisabz",
     "zarafshon",
+    "chirchiq",
+    "olmaliq",
+    "angren",
+    "bekobod",
+    "yangiyo'l",
+    "urgut",
+    "kattaqo'rg'on",
+    "xiva",
     "доставка",
     "перевоз",
 )
@@ -222,6 +232,8 @@ FOREIGN_PLACES: tuple[str, ...] = (
     "yekaterinburg",
     "барнаул",
     "barnaul",
+    "новосибирск",
+    "novosibirsk",
     "qozog'iston",
     "qozogiston",
     "казахстан",
@@ -280,15 +292,31 @@ UZ_CITY_ALIASES: dict[str, str] = {
     "ташкент": "Toshkent",
     "тошкент": "Toshkent",
     "тошкен": "Toshkent",
+    "chirchiq": "Chirchiq",
+    "чирчик": "Chirchiq",
+    "olmaliq": "Olmaliq",
+    "олмалик": "Olmaliq",
+    "angren": "Angren",
+    "ангрен": "Angren",
+    "bekobod": "Bekobod",
+    "бекобод": "Bekobod",
+    "yangiyo'l": "Yangiyo'l",
+    "янгиюль": "Yangiyo'l",
     "samarqand": "Samarqand",
     "самарканд": "Samarqand",
     "самарқанд": "Samarqand",
+    "urgut": "Urgut",
+    "ургут": "Urgut",
+    "kattaqo'rg'on": "Kattaqo'rg'on",
+    "каттакурган": "Kattaqo'rg'on",
     "buxoro": "Buxoro",
     "бухара": "Buxoro",
     "бухоро": "Buxoro",
     "andijon": "Andijon",
     "андижан": "Andijon",
     "андижон": "Andijon",
+    "asaka": "Asaka",
+    "асака": "Asaka",
     "farg'ona": "Farg'ona",
     "fargona": "Farg'ona",
     "фергана": "Farg'ona",
@@ -309,15 +337,15 @@ UZ_CITY_ALIASES: dict[str, str] = {
     "жиззах": "Jizzax",
     "guliston": "Guliston",
     "гулистан": "Guliston",
-    "гулистон": "Guliston",
     "urganch": "Urganch",
     "ургенч": "Urganch",
     "урганч": "Urganch",
+    "xiva": "Xiva",
+    "хива": "Xiva",
     "nukus": "Nukus",
     "нукус": "Nukus",
     "xorazm": "Xorazm",
     "хоразм": "Xorazm",
-    "хоразим": "Xorazm",
     "qo'qon": "Qo'qon",
     "коканд": "Qo'qon",
     "қўқон": "Qo'qon",
@@ -448,7 +476,7 @@ def fast_uz_parse(text: str) -> dict[str, Any] | None:
 
 def prefilter_text(text: str) -> tuple[bool, str]:
     clean = text.strip()
-    if len(clean) < 6:
+    if len(clean) < 5:
         return False, "matn juda qisqa"
 
     lower = clean.lower()
