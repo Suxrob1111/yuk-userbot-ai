@@ -132,14 +132,8 @@ def mark_seen(text: str, source_link: str) -> None:
     conn.close()
 
 
-# --- FILTRLAR (FAQAT O'ZBEKISTON ICHIDAGI YUKLAR) ---
-DISPATCH_MARKERS: tuple[str, ...] = (
-    "dispetcher",
-    "dispecher",
-    "dispatch",
-    "dallol",
-    "xizmat haqi",
-    "komissiya",
+# --- FILTRLAR (FAQAT O'ZBEKISTON ICHIDAGI YUKLAR, RAQAM SHART EMAS) ---
+SPAM_MARKERS: tuple[str, ...] = (
     "aksiya",
     "kredit",
     "sotiladi",
@@ -204,7 +198,9 @@ CARGO_KEYWORDS: tuple[str, ...] = (
     "sarosiyo",
     "sho'rchi",
     "shurchi",
+    "oltinsoy",
     "oltintsoy",
+    "oltinko'l",
     "oltinkol",
     "shahrisabz",
     "zarafshon",
@@ -429,11 +425,13 @@ def fast_uz_parse(text: str) -> dict[str, Any] | None:
         if c not in ordered:
             ordered.append(c)
 
-    if len(ordered) < 2:
-        return None
+    if len(ordered) >= 2:
+        from_city = ordered[0]
+        to_city = ordered[1]
+    else:
+        from_city = ordered[0]
+        to_city = "O'zbekiston"
 
-    from_city = ordered[0]
-    to_city = ordered[1]
     phone = extract_phone(text)
     weight = extract_weight(text)
     km = estimate_uz_distance(from_city, to_city, 0)
@@ -450,14 +448,14 @@ def fast_uz_parse(text: str) -> dict[str, Any] | None:
 
 def prefilter_text(text: str) -> tuple[bool, str]:
     clean = text.strip()
-    if len(clean) < 10:
+    if len(clean) < 6:
         return False, "matn juda qisqa"
 
     lower = clean.lower()
 
-    for marker in DISPATCH_MARKERS:
+    for marker in SPAM_MARKERS:
         if marker in lower:
-            return False, f"dispetcher/reklama belgisi: '{marker}'"
+            return False, f"reklama/boshqa belgi: '{marker}'"
 
     foreign = has_foreign_place(clean)
     if foreign:
@@ -465,9 +463,6 @@ def prefilter_text(text: str) -> tuple[bool, str]:
 
     if not any(kw in lower for kw in CARGO_KEYWORDS):
         return False, "yuk/mashina so'zi topilmadi"
-
-    if not extract_phone(clean):
-        return False, "telefon raqam topilmadi"
 
     return True, "ok"
 
@@ -511,12 +506,12 @@ Vazifang: berilgan e'lon faqat O'zbekiston ichidagi qatnov ekanini tekshirish va
 
 QAT'IY QOIDALAR:
 1. Agar yuk jo'natiladigan joy ("from_city") yoki yetkaziladigan joy ("to_city") O'zbekistondan tashqarida bo'lsa (Rossiya, Moskva, Qozog'iston, Olmaota, Turkiya, Istanbul, Xitoy, Qirg'iziston, Tojikiston, Yevropa, Xalqaro) — "is_valid": false qil!
-2. Faqat O'zbekiston viloyatlari, shaharlari yoki tumanlari orasidagi ichki yuk e'lonlari ("is_valid": true) o'tishi kerak.
-3. Agar e'lon dispetcher/dallolniki bo'lsa (foiz so'rasa, "dispetcher", "xizmat haqi" bo'lsa) yoki reklama/yuk bo'lmasa — "is_valid": false qil.
-4. "from_city" va "to_city": O'zbekiston ichidagi manzilni chiroyli yoz (masalan: "Oltinsoy", "Samarqand", "Toshkent", "Namangan").
+2. Faqat O'zbekiston viloyatlari, shaharlari yoki tumanlari orasidagi ichki yuk e'lonlari ("is_valid": true) o'tishi kerak (telefon raqami bo'lmasa ham o'taversin).
+3. Reklama/aksiya/kredit/ijara bo'lsa — "is_valid": false qil.
+4. "from_city" va "to_city": O'zbekiston ichidagi manzilni chiroyli yoz (masalan: "Toshkent", "Namangan", "O'zbekiston").
 5. "weight": og'irlik yozilgan bo'lsa qisqa yoz (masalan: "19 t", "500 kg"), bo'lmasa "".
-6. "distance_km": O'zbekiston avtomobil yo'llari bo'yicha taxminiy masofani faqat raqam bilan yoz (masalan: 563), noma'lum bo'lsa 0.
-7. "phone": telefon raqamni +998XXXXXXXXX ko'rinishida yoz.
+6. "distance_km": O'zbekiston avtomobil yo'llari bo'yicha taxminiy masofani faqat raqam bilan yoz (masalan: 248), noma'lum bo'lsa 0.
+7. "phone": telefon raqam bo'lsa +998XXXXXXXXX ko'rinishida yoz, bo'lmasa "".
 
 Faqat quyidagi JSONni qaytar, boshqa hech narsa yozma:
 {{
@@ -525,7 +520,7 @@ Faqat quyidagi JSONni qaytar, boshqa hech narsa yozma:
   "to_city": "Namangan",
   "weight": "19 t",
   "distance_km": 248,
-  "phone": "+998972121300"
+  "phone": ""
 }}
 
 E'lon matni:
@@ -594,7 +589,7 @@ def format_post(
     clean_raw = html.escape(raw_text.strip())
 
     lines = [
-        f"🚛 🅿️ <b>{html.escape(TARGET_CHANNEL_TITLE)} · ✅ BIRINCHI QO'L YUK</b>",
+        f"🚛 🅿️ <b>{html.escape(TARGET_CHANNEL_TITLE)} · ✅ O'ZBEKISTON YUKLARI</b>",
         "",
         f"🧭 <b>{from_city} ➡️ {to_city}</b>",
     ]
