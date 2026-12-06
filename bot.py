@@ -39,18 +39,6 @@ def parse_target_channel(raw: str) -> int | str:
         return cleaned
 
 
-def parse_channel_id(raw: str) -> int:
-    cleaned = (raw or "").strip()
-    if not cleaned:
-        return 0
-    while cleaned.startswith("--"):
-        cleaned = "-" + cleaned[2:].lstrip("-")
-    try:
-        return int(cleaned)
-    except ValueError:
-        return 0
-
-
 # --- SOZLAMALAR (Environment / .env dan o'qiladi) ---
 API_ID: int = int((os.getenv("API_ID", "0").strip() or "0"))
 API_HASH: str = os.getenv("API_HASH", "").strip()
@@ -78,7 +66,9 @@ if not TARGET_CHANNEL_RAW:
     raise RuntimeError("TARGET_CHANNEL_ID noto'g'ri yoki bo'sh!")
 
 client = TelegramClient(StringSession(SESSION_STRING), API_ID, API_HASH)
-groq_client = Groq(api_key=GROQ_API_KEY) if GROQ_API_KEY else None
+groq_client = (
+    Groq(api_key=GROQ_API_KEY, max_retries=0) if GROQ_API_KEY else None
+)
 
 NAVBAT: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=3000)
 _ai_semaphore = asyncio.Semaphore(1)
@@ -143,6 +133,26 @@ SPAM_MARKERS: tuple[str, ...] = (
     "sotiladi",
     "ijaraga",
     "ishga taklif",
+)
+
+INTERNATIONAL_TITLE_MARKERS: tuple[str, ...] = (
+    "international",
+    "xalqaro",
+    "международ",
+    "европа",
+    "evropa",
+    "снг",
+    "sng",
+    "россия",
+    "rossiya",
+    "казахстан",
+    "qozog",
+    "турция",
+    "turkiya",
+    "китай",
+    "xitoy",
+    "мировые",
+    "tir park",
 )
 
 CARGO_KEYWORDS: tuple[str, ...] = (
@@ -288,6 +298,7 @@ FOREIGN_PLACES: tuple[str, ...] = (
     "международн",
     "sng",
     "снг",
+    "international",
 )
 
 UZ_CITY_ALIASES: dict[str, str] = {
@@ -374,6 +385,14 @@ UZ_CITY_ALIASES: dict[str, str] = {
     "шаҳрисабз": "Shahrisabz",
     "zarafshon": "Zarafshon",
     "зарафшон": "Zarafshon",
+    "qashqadaryo": "Qashqadaryo",
+    "қашқадарё": "Qashqadaryo",
+    "surxondaryo": "Surxondaryo",
+    "сурхондарё": "Surxondaryo",
+    "sirdaryo": "Sirdaryo",
+    "сирдарё": "Sirdaryo",
+    "vodiy": "Vodiy",
+    "водий": "Vodiy",
 }
 
 UZ_CITIES_KM: dict[tuple[str, str], int] = {
@@ -478,10 +497,15 @@ def fast_uz_parse(text: str) -> dict[str, Any] | None:
     }
 
 
-def prefilter_text(text: str) -> tuple[bool, str]:
+def prefilter_text(text: str, chat_title: str = "") -> tuple[bool, str]:
     clean = text.strip()
     if len(clean) < 3:
         return False, "matn juda qisqa"
+
+    title_lower = chat_title.lower()
+    for marker in INTERNATIONAL_TITLE_MARKERS:
+        if marker in title_lower:
+            return False, f"xalqaro kanal: '{marker}'"
 
     lower = clean.lower()
 
@@ -531,7 +555,7 @@ def is_uzbekistan_only(data: dict[str, Any], raw_text: str) -> bool:
     return True
 
 
-# --- AI TAHLIL (GROQ - allam-2-7b) ---
+# --- AI TAHLIL (GROQ - allam-2-7b, kam murojaat va tezkor kutish) ---
 def build_ai_prompt(raw_text: str) -> str:
     return f"""Sen O'zbekiston ichidagi yuk tashish e'lonlarini ajratuvchi sun'iy intellektsan.
 Vazifang: berilgan e'lon O'zbekiston ichidagi qatnov/yuk ekanini aniqlash va faqat JSON qaytarish.
@@ -582,11 +606,11 @@ async def analyze_with_ai(raw_text: str, chat_title: str) -> dict[str, Any] | No
                 model=MODEL_NAME,
                 messages=[{"role": "user", "content": prompt}],
                 temperature=0.1,
-                max_tokens=400,
+                max_tokens=300,
             )
             content = (resp.choices[0].message.content or "").strip()
             parsed = parse_ai_json(content)
-            await asyncio.sleep(0.3)
+            await asyncio.sleep(0.2)
             if parsed is not None:
                 return parsed
             logger.warning(
@@ -595,13 +619,11 @@ async def analyze_with_ai(raw_text: str, chat_title: str) -> dict[str, Any] | No
         except Exception as e:
             err_str = str(e)
             if "429" in err_str:
-                m = re.search(r"try again in ([0-9.]+)s", err_str)
-                wait_s = min(float(m.group(1)) + 0.3, 6.0) if m else 2.0
-                logger.warning(f"⏳ Groq 429 limit: {wait_s:.1f}s kutilmoqda...")
-                await asyncio.sleep(wait_s)
+                logger.warning("⏳ Groq 429 limit: 1.5s pauza...")
+                await asyncio.sleep(1.5)
             else:
                 logger.error(f"❌ [{chat_title}] AI xatosi ({MODEL_NAME}): {err_str}")
-                await asyncio.sleep(0.4)
+                await asyncio.sleep(0.3)
 
     return None
 
@@ -626,7 +648,7 @@ async def resolve_target_entity() -> Any:
             continue
 
     try:
-        dialogs = await client.get_dialogs(limit=200)
+        dialogs = await client.get_dialogs(limit=250)
         for d in dialogs:
             ent = d.entity
             eid = getattr(ent, "id", None)
@@ -743,7 +765,7 @@ async def navbat_ishlovchi() -> None:
 async def process_message(
     raw_text: str, chat_title: str, source_link: str
 ) -> None:
-    passed, reason = prefilter_text(raw_text)
+    passed, reason = prefilter_text(raw_text, chat_title=chat_title)
     if not passed:
         logger.info(f"⏭ O'TMADI [{chat_title}]: {reason}")
         return
@@ -811,7 +833,7 @@ async def main() -> None:
     await resolve_target_entity()
     asyncio.create_task(navbat_ishlovchi())
     print(
-        f"🚀 Userbot ishga tushdi | Model: {MODEL_NAME} | Barcha kanallar -> Faqat O'zbekiston yuklari"
+        f"🚀 Userbot ishga tushdi | Model: {MODEL_NAME} | Tezkor O'zbekiston yuklari"
     )
     await client.run_until_disconnected()
 
