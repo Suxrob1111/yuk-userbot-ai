@@ -23,6 +23,22 @@ logging.basicConfig(
 logger = logging.getLogger("yuk_userbot_ai")
 
 
+def parse_target_channel(raw: str) -> int | str:
+    cleaned = (raw or "").strip()
+    if not cleaned:
+        return 0
+    if cleaned.startswith("@"):
+        return cleaned
+    if re.fullmatch(r"t\.me/[A-Za-z0-9_]+", cleaned):
+        return "@" + cleaned.split("/", 1)[1]
+    while cleaned.startswith("--"):
+        cleaned = "-" + cleaned[2:].lstrip("-")
+    try:
+        return int(cleaned)
+    except ValueError:
+        return cleaned
+
+
 def parse_channel_id(raw: str) -> int:
     cleaned = (raw or "").strip()
     if not cleaned:
@@ -40,7 +56,9 @@ API_ID: int = int((os.getenv("API_ID", "0").strip() or "0"))
 API_HASH: str = os.getenv("API_HASH", "").strip()
 SESSION_STRING: str = os.getenv("SESSION_STRING", "").strip()
 
-TARGET_CHANNEL_ID: int = parse_channel_id(os.getenv("TARGET_CHANNEL_ID", "0"))
+TARGET_CHANNEL_RAW: int | str = parse_target_channel(
+    os.getenv("TARGET_CHANNEL_ID", "0")
+)
 TARGET_CHANNEL_TITLE: str = (
     os.getenv("TARGET_CHANNEL_TITLE", "YO'LDA | PREMIUM").strip()
     or "YO'LDA | PREMIUM"
@@ -49,22 +67,6 @@ TARGET_CHANNEL_TITLE: str = (
 GROQ_API_KEY: str = os.getenv("GROQ_API_KEY", "").strip()
 MODEL_NAME: str = os.getenv("GROQ_MODEL", "allam-2-7b").strip() or "allam-2-7b"
 
-WATCH_CHATS_RAW: str = os.getenv("WATCH_CHATS", "").strip()
-WATCH_CHATS: set[int] = set()
-WATCH_USERNAMES: set[str] = set()
-for item in WATCH_CHATS_RAW.split(","):
-    item = item.strip()
-    if not item:
-        continue
-    if item.startswith("@"):
-        WATCH_USERNAMES.add(item.lstrip("@").lower())
-    else:
-        parsed_id = parse_channel_id(item)
-        if parsed_id != 0:
-            WATCH_CHATS.add(parsed_id)
-        else:
-            WATCH_USERNAMES.add(item.lower())
-
 default_db = "/tmp/yuk_posts.db" if os.name != "nt" else "yuk_posts.db"
 DB_PATH: str = os.getenv("DB_PATH", default_db).strip() or default_db
 
@@ -72,15 +74,17 @@ if not API_ID or not API_HASH:
     raise RuntimeError("API_ID yoki API_HASH sozlamalarda ko'rsatilmagan!")
 if not SESSION_STRING:
     raise RuntimeError("SESSION_STRING sozlamalarda ko'rsatilmagan!")
-if not TARGET_CHANNEL_ID:
+if not TARGET_CHANNEL_RAW:
     raise RuntimeError("TARGET_CHANNEL_ID noto'g'ri yoki bo'sh!")
 
 client = TelegramClient(StringSession(SESSION_STRING), API_ID, API_HASH)
 groq_client = Groq(api_key=GROQ_API_KEY) if GROQ_API_KEY else None
 
-NAVBAT: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=2000)
+NAVBAT: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=3000)
 _ai_semaphore = asyncio.Semaphore(1)
 _bg_tasks: set[asyncio.Task] = set()
+_resolved_target_entity: Any = None
+_resolved_target_id: int | None = None
 
 
 # --- BAZA (SQLite) ---
@@ -132,7 +136,7 @@ def mark_seen(text: str, source_link: str) -> None:
     conn.close()
 
 
-# --- FILTRLAR (FAQAT O'ZBEKISTON ICHIDAGI YUKLAR) ---
+# --- FILTRLAR (FAQAT O'ZBEKISTON ICHIDAGI YUKLAR, CHEKLOVLARSIZ) ---
 SPAM_MARKERS: tuple[str, ...] = (
     "aksiya",
     "kredit",
@@ -144,8 +148,6 @@ SPAM_MARKERS: tuple[str, ...] = (
 CARGO_KEYWORDS: tuple[str, ...] = (
     "yuk",
     "юк",
-    "gruz",
-    "груз",
     "mashina",
     "машина",
     "fura",
@@ -179,6 +181,43 @@ CARGO_KEYWORDS: tuple[str, ...] = (
     "рейс",
     "qatnov",
     "қатнов",
+    "toshkent",
+    "toshken",
+    "samarqand",
+    "buxoro",
+    "andijon",
+    "farg'ona",
+    "fargona",
+    "namangan",
+    "navoiy",
+    "qarshi",
+    "termiz",
+    "jizzax",
+    "guliston",
+    "urganch",
+    "nukus",
+    "xorazm",
+    "qo'qon",
+    "marg'ilon",
+    "denov",
+    "sariosiyo",
+    "sarosiyo",
+    "sho'rchi",
+    "shurchi",
+    "oltinsoy",
+    "oltintsoy",
+    "oltinko'l",
+    "oltinkol",
+    "shahrisabz",
+    "zarafshon",
+    "chirchiq",
+    "olmaliq",
+    "angren",
+    "bekobod",
+    "yangiyo'l",
+    "urgut",
+    "kattaqo'rg'on",
+    "xiva",
     "доставка",
     "перевоз",
 )
@@ -243,50 +282,10 @@ FOREIGN_PLACES: tuple[str, ...] = (
     "европа",
     "polsha",
     "germaniya",
-    "fransiya",
-    "italiya",
-    "chexiya",
-    "ruminiya",
-    "latviya",
-    "litva",
-    "ukraina",
-    "киев",
-    "kyiv",
-    "грузия",
-    "gruziya",
-    "tbilisi",
-    "tiflis",
-    "armeniya",
-    "ереван",
-    "yerevan",
-    "eron",
-    "иран",
-    "tehron",
-    "tehran",
-    "afg'oniston",
-    "афганистан",
-    "kabul",
-    "кабул",
-    "hindiston",
-    "индия",
-    "dubay",
-    "dubai",
-    "оаэ",
-    "uae",
-    "saudiya",
-    "саудовская аравия",
-    "koreya",
-    "корея",
-    "seul",
-    "сеул",
     "evraziya",
     "евразия",
     "xalqaro",
     "международн",
-    "международный",
-    "международная",
-    "международные",
-    "international",
     "sng",
     "снг",
 )
@@ -375,82 +374,6 @@ UZ_CITY_ALIASES: dict[str, str] = {
     "шаҳрисабз": "Shahrisabz",
     "zarafshon": "Zarafshon",
     "зарафшон": "Zarafshon",
-    "parkent": "Parkent",
-    "piskent": "Piskent",
-    "chinoz": "Chinoz",
-    "zangiota": "Zangiota",
-    "qibray": "Qibray",
-    "g'azalkent": "G'azalkent",
-    "gazalkent": "G'azalkent",
-    "bulung'ur": "Bulung'ur",
-    "bulungur": "Bulung'ur",
-    "jomboy": "Jomboy",
-    "ishtixon": "Ishtixon",
-    "narpay": "Narpay",
-    "payariq": "Payariq",
-    "pastdarg'om": "Pastdarg'om",
-    "pastdargom": "Pastdarg'om",
-    "toyloq": "Toyloq",
-    "g'ijduvon": "G'ijduvon",
-    "gijduvon": "G'ijduvon",
-    "vobkent": "Vobkent",
-    "romitan": "Romitan",
-    "qorako'l": "Qorako'l",
-    "qorako'l": "Qorako'l",
-    "qorakol": "Qorako'l",
-    "shofirkon": "Shofirkon",
-    "olot": "Olot",
-    "kogon": "Kogon",
-    "g'uzor": "G'uzor",
-    "guzor": "G'uzor",
-    "koson": "Koson",
-    "chiroqchi": "Chiroqchi",
-    "kitob": "Kitob",
-    "muborak": "Muborak",
-    "yakkabog'": "Yakkabog'",
-    "yakkabog": "Yakkabog'",
-    "quva": "Quva",
-    "rishton": "Rishton",
-    "oltiariq": "Oltiariq",
-    "beshariq": "Beshariq",
-    "dang'ara": "Dang'ara",
-    "dangara": "Dang'ara",
-    "toshloq": "Toshloq",
-    "uchko'prik": "Uchko'prik",
-    "uchkoprik": "Uchko'prik",
-    "qo'shtepa": "Qo'shtepa",
-    "qoshtepa": "Qo'shtepa",
-    "chust": "Chust",
-    "pop": "Pop",
-    "chortoq": "Chortoq",
-    "kosonsoy": "Kosonsoy",
-    "uchqo'rg'on": "Uchqo'rg'on",
-    "uchqorgon": "Uchqo'rg'on",
-    "to'raqo'rg'on": "To'raqo'rg'on",
-    "toraqorgon": "To'raqo'rg'on",
-    "shahrixon": "Shahrixon",
-    "baliqchi": "Baliqchi",
-    "xo'jaobod": "Xo'jaobod",
-    "boysun": "Boysun",
-    "jarqo'rg'on": "Jarqo'rg'on",
-    "jarqorgon": "Jarqo'rg'on",
-    "sherobod": "Sherobod",
-    "qumqo'rg'on": "Qumqo'rg'on",
-    "qumqorgon": "Qumqo'rg'on",
-    "zomin": "Zomin",
-    "baxmal": "Baxmal",
-    "do'stlik": "Do'stlik",
-    "dostlik": "Do'stlik",
-    "paxtakor": "Paxtakor",
-    "yangiyer": "Yangiyer",
-    "karmana": "Karmana",
-    "uchquduq": "Uchquduq",
-    "qo'ng'irot": "Qo'ng'irot",
-    "qongirot": "Qo'ng'irot",
-    "beruniy": "Beruniy",
-    "to'rtko'l": "To'rtko'l",
-    "tortkol": "To'rtko'l",
-    "xo'jayli": "Xo'jayli",
 }
 
 UZ_CITIES_KM: dict[tuple[str, str], int] = {
@@ -483,45 +406,9 @@ UZ_CITIES_KM: dict[tuple[str, str], int] = {
 def has_foreign_place(text: str) -> str | None:
     lower = text.lower()
     for place in FOREIGN_PLACES:
-        if re.search(rf"(?<!\w){re.escape(place)}(?!\w)", lower):
+        if re.search(rf"(?<![a-zа-яёўқғҳ]){re.escape(place)}(?![a-zа-яёўқғҳ])", lower):
             return place
     return None
-
-
-def has_uzbek_place(text: str) -> bool:
-    lower = text.lower()
-    return any(
-        re.search(rf"(?<!\w){re.escape(alias)}", lower)
-        for alias in UZ_CITY_ALIASES
-    )
-
-
-def has_cargo_keyword(text: str) -> bool:
-    lower = text.lower()
-    suffixes = (
-        "lar",
-        "ler",
-        "ni",
-        "ga",
-        "ka",
-        "dan",
-        "tan",
-        "da",
-        "ta",
-        "ning",
-        "li",
-        "lik",
-        "siz",
-        "si",
-    )
-    suffix_pattern = "|".join(suffixes)
-    return any(
-        re.search(
-            rf"(?<!\w){re.escape(keyword)}(?:{suffix_pattern})?(?!\w)",
-            lower,
-        )
-        for keyword in CARGO_KEYWORDS
-    )
 
 
 def extract_phone(text: str) -> str:
@@ -557,9 +444,9 @@ def fast_uz_parse(text: str) -> dict[str, Any] | None:
     lower = text.lower()
     found_cities: list[tuple[int, str]] = []
     for alias, canonical in UZ_CITY_ALIASES.items():
-        m = re.search(rf"(?<![a-zа-яёўқғҳ]){re.escape(alias)}", lower)
-        if m:
-            found_cities.append((m.start(), canonical))
+        if alias in lower:
+            idx = lower.find(alias)
+            found_cities.append((idx, canonical))
 
     if not found_cities:
         return None
@@ -593,7 +480,7 @@ def fast_uz_parse(text: str) -> dict[str, Any] | None:
 
 def prefilter_text(text: str) -> tuple[bool, str]:
     clean = text.strip()
-    if len(clean) < 5:
+    if len(clean) < 3:
         return False, "matn juda qisqa"
 
     lower = clean.lower()
@@ -606,10 +493,7 @@ def prefilter_text(text: str) -> tuple[bool, str]:
     if foreign:
         return False, f"xorijiy manzil/xalqaro belgi: '{foreign}'"
 
-    if not has_uzbek_place(clean):
-        return False, "O'zbekiston shahri/tumani topilmadi"
-
-    if not has_cargo_keyword(lower):
+    if not any(kw in lower for kw in CARGO_KEYWORDS):
         return False, "yuk/mashina so'zi topilmadi"
 
     return True, "ok"
@@ -649,29 +533,29 @@ def is_uzbekistan_only(data: dict[str, Any], raw_text: str) -> bool:
 
 # --- AI TAHLIL (GROQ - allam-2-7b) ---
 def build_ai_prompt(raw_text: str) -> str:
-    return f"""Sen O'zbekiston ichidagi yuk tashish (logistika) e'lonlarini nazorat qilib saralovchi sun'iy intellektsan.
-Vazifang: berilgan e'lon faqat O'zbekiston ichidagi qatnov ekanini tekshirish va faqat JSON formatida javob qaytarish.
+    return f"""Sen O'zbekiston ichidagi yuk tashish e'lonlarini ajratuvchi sun'iy intellektsan.
+Vazifang: berilgan e'lon O'zbekiston ichidagi qatnov/yuk ekanini aniqlash va faqat JSON qaytarish.
 
-QAT'IY QOIDALAR:
-1. Agar yuk jo'natiladigan joy ("from_city") yoki yetkaziladigan joy ("to_city") O'zbekistondan tashqarida bo'lsa (Rossiya, Moskva, Qozog'iston, Olmaota, Turkiya, Istanbul, Xitoy, Qirg'iziston, Tojikiston, Yevropa, Xalqaro) — "is_valid": false qil!
-2. Faqat O'zbekiston viloyatlari, shaharlari yoki tumanlari orasidagi ichki yuk e'lonlari ("is_valid": true) o'tishi kerak (telefon raqami bo'lmasa ham o'taversin).
-3. Reklama/aksiya/kredit/ijara bo'lsa — "is_valid": false qil.
-4. "from_city" va "to_city": O'zbekiston ichidagi manzilni chiroyli yoz (masalan: "Toshkent", "Namangan", "O'zbekiston").
-5. "weight": og'irlik yozilgan bo'lsa qisqa yoz (masalan: "19 t", "500 kg"), bo'lmasa "".
-6. "distance_km": O'zbekiston avtomobil yo'llari bo'yicha taxminiy masofani faqat raqam bilan yoz (masalan: 248), noma'lum bo'lsa 0.
-7. "phone": telefon raqam bo'lsa +998XXXXXXXXX ko'rinishida yoz, bo'lmasa "".
+QOIDALAR:
+1. Agar yuk O'zbekistondan tashqariga yoki chet eldan bo'lsa (Rossiya, Moskva, Qozog'iston, Olmaota, Turkiya, Istanbul, Xitoy, Qirg'iziston, Tojikiston, Yevropa, Xalqaro) — "is_valid": false qil!
+2. O'zbekiston ichidagi yuk/qatnov/transport e'lonlari ("is_valid": true) o'taversin (telefon raqam shart emas).
+3. Faqat reklama/aksiya/kredit/ijara bo'lsa — "is_valid": false qil.
+4. "from_city" va "to_city": O'zbekiston manzilini yoz (masalan: "Toshkent", "Namangan", "O'zbekiston").
+5. "weight": og'irlik bo'lsa yoz, bo'lmasa "".
+6. "distance_km": masofa raqami, noma'lum bo'lsa 0.
+7. "phone": telefon raqam bo'lsa +998XXXXXXXXX, bo'lmasa "".
 
-Faqat quyidagi JSONni qaytar, boshqa hech narsa yozma:
+Faqat JSON qaytar:
 {{
   "is_valid": true,
   "from_city": "Toshkent",
   "to_city": "Namangan",
-  "weight": "19 t",
+  "weight": "",
   "distance_km": 248,
   "phone": ""
 }}
 
-E'lon matni:
+Matn:
 \"\"\"{raw_text[:800]}\"\"\""""
 
 
@@ -702,7 +586,7 @@ async def analyze_with_ai(raw_text: str, chat_title: str) -> dict[str, Any] | No
             )
             content = (resp.choices[0].message.content or "").strip()
             parsed = parse_ai_json(content)
-            await asyncio.sleep(0.4)
+            await asyncio.sleep(0.3)
             if parsed is not None:
                 return parsed
             logger.warning(
@@ -717,9 +601,52 @@ async def analyze_with_ai(raw_text: str, chat_title: str) -> dict[str, Any] | No
                 await asyncio.sleep(wait_s)
             else:
                 logger.error(f"❌ [{chat_title}] AI xatosi ({MODEL_NAME}): {err_str}")
-                await asyncio.sleep(0.5)
+                await asyncio.sleep(0.4)
 
     return None
+
+
+# --- KANALNI ANIQLASH VA YUBORISH ---
+async def resolve_target_entity() -> Any:
+    global _resolved_target_entity, _resolved_target_id
+    if _resolved_target_entity is not None:
+        return _resolved_target_entity
+
+    candidates: list[Any] = [TARGET_CHANNEL_RAW]
+    if isinstance(TARGET_CHANNEL_RAW, int) and TARGET_CHANNEL_RAW > 0:
+        candidates.append(int(f"-100{TARGET_CHANNEL_RAW}"))
+
+    for cand in candidates:
+        try:
+            ent = await client.get_entity(cand)
+            _resolved_target_entity = ent
+            _resolved_target_id = getattr(ent, "id", None)
+            return ent
+        except Exception:
+            continue
+
+    try:
+        dialogs = await client.get_dialogs(limit=200)
+        for d in dialogs:
+            ent = d.entity
+            eid = getattr(ent, "id", None)
+            uname = (getattr(ent, "username", None) or "").lower()
+            if isinstance(TARGET_CHANNEL_RAW, str) and TARGET_CHANNEL_RAW.startswith("@"):
+                if uname == TARGET_CHANNEL_RAW.lstrip("@").lower():
+                    _resolved_target_entity = ent
+                    _resolved_target_id = eid
+                    return ent
+            elif isinstance(TARGET_CHANNEL_RAW, int):
+                raw_str = str(TARGET_CHANNEL_RAW)
+                stripped = raw_str[4:] if raw_str.startswith("-100") else raw_str.lstrip("-")
+                if eid is not None and str(eid) == stripped:
+                    _resolved_target_entity = ent
+                    _resolved_target_id = eid
+                    return ent
+    except Exception as e:
+        logger.error(f"❌ Dialoglarni o'qishda xato: {e}")
+
+    return TARGET_CHANNEL_RAW
 
 
 # --- POST FORMATLASH ---
@@ -775,16 +702,16 @@ def build_source_link(event: events.NewMessage.Event) -> str:
     return ""
 
 
-# --- NAVBAT ISHLOVCHISI (~1 SONIYA ORALIQDA) ---
+# --- NAVBAT ISHLOVCHISI (~0.8 SONIYA ORALIQDA) ---
 async def navbat_ishlovchi() -> None:
-    """Kanalga xabarlarni ~1 soniya oraliqda tez yuboradi, Flood chiqsa avtomatik kutadi."""
     while True:
         item = await NAVBAT.get()
         try:
+            target = await resolve_target_entity()
             while True:
                 try:
                     await client.send_message(
-                        entity=item["chat_id"],
+                        entity=target,
                         message=item["text"],
                         parse_mode="html",
                         link_preview=False,
@@ -808,7 +735,7 @@ async def navbat_ishlovchi() -> None:
                         logger.error(f"❌ [{item['chat_title']}] Telegram xatosi: {err_str}")
                         break
 
-            await asyncio.sleep(1.0)
+            await asyncio.sleep(0.8)
         finally:
             NAVBAT.task_done()
 
@@ -830,7 +757,7 @@ async def process_message(
         ai_data = await analyze_with_ai(raw_text, chat_title)
         if not ai_data or not is_uzbekistan_only(ai_data, raw_text):
             logger.info(
-                f"⏭ O'TMADI [{chat_title}]: O'zbekiston ichidagi yuk emas yoki yaroqsiz"
+                f"⏭ O'TMADI [{chat_title}]: O'zbekiston ichidagi yuk emas"
             )
             return
         post_data = ai_data
@@ -840,7 +767,6 @@ async def process_message(
 
     if not NAVBAT.full():
         await NAVBAT.put({
-            "chat_id": TARGET_CHANNEL_ID,
             "text": post_text,
             "chat_title": chat_title,
         })
@@ -854,25 +780,19 @@ async def new_msg_handler(event: events.NewMessage.Event) -> None:
         return
 
     chat_id = event.chat_id
-    if str(chat_id) == str(TARGET_CHANNEL_ID):
-        return
+    if _resolved_target_id is not None and chat_id is not None:
+        raw_ev = str(chat_id)
+        stripped_ev = raw_ev[4:] if raw_ev.startswith("-100") else raw_ev.lstrip("-")
+        if stripped_ev == str(_resolved_target_id):
+            return
 
-    chat_username = ""
     chat_title = str(chat_id)
     try:
         chat = await event.get_chat()
         if chat:
-            chat_username = (getattr(chat, "username", None) or "").lower()
             chat_title = getattr(chat, "title", None) or chat_title
     except Exception:
         pass
-
-    if WATCH_CHATS or WATCH_USERNAMES:
-        allowed = (chat_id in WATCH_CHATS) or (
-            bool(chat_username) and chat_username in WATCH_USERNAMES
-        )
-        if not allowed:
-            return
 
     text = (event.message.message or "").strip()
     if not text:
@@ -888,9 +808,10 @@ async def new_msg_handler(event: events.NewMessage.Event) -> None:
 async def main() -> None:
     init_db()
     await client.start()
+    await resolve_target_entity()
     asyncio.create_task(navbat_ishlovchi())
     print(
-        f"🚀 Userbot ishga tushdi | Model: {MODEL_NAME} | ~1s tezkor O'zbekiston yuklari"
+        f"🚀 Userbot ishga tushdi | Model: {MODEL_NAME} | Barcha kanallar -> Faqat O'zbekiston yuklari"
     )
     await client.run_until_disconnected()
 
