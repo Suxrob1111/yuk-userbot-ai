@@ -1,5 +1,4 @@
 import asyncio
-import json
 import os
 import re
 import sqlite3
@@ -20,9 +19,7 @@ BOT_TOKEN = os.getenv("BOT_TOKEN")
 TARGET_CHAT_ID = int(os.getenv("TARGET_CHAT_ID"))
 DB_PATH = "cargo_moderation.db"
 
-BOT_TITLE = "Yuk Top Bot"
-BOT_USERNAME = "@trassa_yuk_top_bot"
-BOT_SLOGAN = "eng ishonchli yuklar"
+BRAND = "Yuk Top Bot eng ishonchli yuklar"   # post sarlavhasi (faqat shu chiqadi)
 
 SEND_DELAY = 3.5        # kanalga xabarlar orasidagi pauza (soniya)
 MAX_AGE = 15 * 60       # 15 daqiqadan eski e'lon tashlanadi
@@ -36,26 +33,24 @@ cargo_queue = asyncio.Queue(maxsize=300)
 stats = Counter()
 
 # ---------- matnni tozalash (kirill -> lotin, apostrofsiz) ----------
-CYR = {
-    "а": "a", "б": "b", "в": "v", "г": "g", "д": "d", "е": "e", "ё": "yo", "ж": "j",
-    "з": "z", "и": "i", "й": "y", "к": "k", "л": "l", "м": "m", "н": "n", "о": "o",
-    "п": "p", "р": "r", "с": "s", "т": "t", "у": "u", "ф": "f", "х": "x", "ц": "ts",
-    "ч": "ch", "ш": "sh", "щ": "sh", "ъ": "", "ы": "i", "ь": "", "э": "e", "ю": "yu",
-    "я": "ya", "ў": "o", "қ": "q", "ғ": "g", "ҳ": "h",
-}
+CYR = {"а": "a", "б": "b", "в": "v", "г": "g", "д": "d", "е": "e", "ё": "yo", "ж": "j",
+       "з": "z", "и": "i", "й": "y", "к": "k", "л": "l", "м": "m", "н": "n", "о": "o",
+       "п": "p", "р": "r", "с": "s", "т": "t", "у": "u", "ф": "f", "х": "x", "ц": "ts",
+       "ч": "ch", "ш": "sh", "щ": "sh", "ъ": "", "ы": "i", "ь": "", "э": "e", "ю": "yu",
+       "я": "ya", "ў": "o", "қ": "q", "ғ": "g", "ҳ": "h"}
 
 
-def norm(text: str) -> str:
+def norm(text):
     t = text.lower()
     for ch in "ʻʼ’‘`´'":
         t = t.replace(ch, "")
     return "".join(CYR.get(ch, ch) for ch in t)
 
 
-# ---------- FAQAT O'ZBEKISTON ICHIDAGI JOY NOMLARI ----------
+# ---------- joy nomlari (apostrofsiz variantlar) ----------
 PLACES = {
-    "Toshkent": ["toshkent", "tashkent", "toshkant", "toshknt"],
-    "Samarqand": ["samarqand", "samarkand", "smrqnd"],
+    "Toshkent": ["toshkent", "tashkent", "toshkant"],
+    "Samarqand": ["samarqand", "samarkand"],
     "Buxoro": ["buxoro", "buxara", "bukhara"],
     "Navoiy": ["navoiy", "navoi", "navoyi"],
     "Xorazm": ["xorazm", "xorezm", "horazm"],
@@ -90,66 +85,50 @@ PLACES = {
     "Yangiyo'l": ["yangiyol"],
     "Zomin": ["zomin"],
     "Oltinko'l": ["oltinkol"],
-    "O'zbekiston": ["ozbekiston", "uzbekistan"],
+    "Almaty": ["almaty", "olmota", "alma ata"],
+    "Shymkent": ["shymkent", "shimkent", "chimkent"],
+    "Qozog'iston": ["qozogiston", "kazaxstan", "kazakhstan"],
+    "Moskva": ["moskva", "moscow"],
+    "Rossiya": ["rossiya", "russia"],
 }
-
-FOREIGN_KEYWORDS = [
-    "almaty", "olmota", "alma ata", "shymkent", "shimkent", "chimkent",
-    "qozogiston", "kazaxstan", "kazakhstan", "moskva", "moscow", "rossiya",
-    "russia", "sankt-peterburg", "peterburg", "piter", "novosibirsk",
-    "ekaterinburg", "kazan", "qirgiziston", "bishkek", "osh",
-    "tojikiston", "dushanbe", "khujand", "turkmaniston", "ashxobod",
-]
 
 PLACE_PATTERNS = {
     name: re.compile(
-        "(?:" + "|".join(re.escape(a) for a in sorted(al, key=len, reverse=True)) + r")(y?)(dan|ga|ka|qa)?"
-    )
+        "(?:" + "|".join(re.escape(a) for a in sorted(al, key=len, reverse=True)) + r")(y?)(dan|ga|ka|qa)?")
     for name, al in PLACES.items()
 }
 
 # ---------- filtr so'zlari ----------
-BAD_WORDS = [
-    "reklama", "obuna", "kanalga", "kanal ", "guruhga", "guruh ", "t.me", "http", "@",
-    "aksiya", "chegirma", "kurs", "vakansiya", "ish kerak", "ishchi", "sotiladi",
-    "sotaman", "arzon", "xizmat", "kompaniya", "komissiya", "kamissiya",
-    "dispatcher", "dispetcher", "dispecher", "bezovta", "logist", "taksi",
-    "kredit", "lizing", "yangi mashina", "avtosalon", "perevod", "xalqaro",
-    "ushbu kanalga taklif qildi",
-]
+BAD_WORDS = ["reklama", "obuna", "kanalga", "kanal ", "guruhga", "guruh ", "t.me", "http", "@",
+             "aksiya", "chegirma", "kurs", "vakansiya", "ish kerak", "ishchi", "sotiladi",
+             "sotaman", "arzon", "xizmat", "kompaniya", "komissiya", "kamissiya",
+             "dispatcher", "dispetcher", "dispecher", "bezovta", "logist", "taksi",
+             "kredit", "lizing", "yangi mashina", "avtosalon"]
 
-DRIVER_WORDS = [
-    "mashina bor", "mashinam bor", "moshina bor", "bosh mashina", "bosh fura",
-    "bosh turibdi", "bosh turibman", "bosh turibmiz", "yuk kerak", "yuk izlayman",
-    "yuk qidiryapman", "yuk qidiraman", "yuk olaman", "yuk olamiz", "yuk topaman",
-    "yukga tayyor", "yuk bering", "yuk bolsa", "yuk bor bolsa", "fura bor",
-    "tent bor", "ref bor", "plashatka bor", "yuk berasizlarmi",
-]
+# haydovchi o'zini taklif qilyapti (bu yuk emas)
+DRIVER_WORDS = ["mashina bor", "mashinam bor", "moshina bor", "bosh mashina", "bosh fura",
+                "bosh turibdi", "bosh turibman", "bosh turibmiz", "yuk kerak", "yuk izlayman",
+                "yuk qidiryapman", "yuk qidiraman", "yuk olaman", "yuk olamiz", "yuk topaman",
+                "yukga tayyor", "yuk bering", "yuk bolsa", "yuk bor bolsa", "fura bor",
+                "tent bor", "ref bor", "plashatka bor", "yuk berasizlarmi"]
 
-TRUCK_WORDS = [
-    "fura", "tent", "ten ", "plashat", "ref ", "refrij", "mashina", "moshina",
-    "kamaz", "isuzu", "gazel", "labo", "konteyner", "damas", "man ",
-]
+TRUCK_WORDS = ["fura", "tent", "ten ", "plashat", "ref ", "refrij", "mashina", "moshina",
+               "kamaz", "isuzu", "gazel", "labo", "konteyner", "damas", "man "]
 
-OWNER_PHRASES = [
-    "yuk bor", "yuki bor", "yuklanadi", "yuklaymiz", "yuk tayyor", "yuk chiqadi",
-    "yuk bor edi", "yuk bor!",
-]
+OWNER_PHRASES = ["yuk bor", "yuki bor", "yuklanadi", "yuklaymiz", "yuk tayyor", "yuk chiqadi",
+                 "yuk bor edi", "yuk bor!"]
 
 EMOJI_RE = re.compile("[\U0001F300-\U0001FAFF\u2600-\u27BF]")
 
-VALID_CODES = {
-    "20", "33", "50", "55", "61", "62", "65", "66", "67", "69", "70", "71", "72",
-    "73", "74", "75", "76", "77", "78", "79", "88", "90", "91", "93", "94", "95",
-    "97", "98", "99",
-}
+VALID_CODES = {"20", "33", "50", "55", "61", "62", "65", "66", "67", "69", "70", "71", "72",
+               "73", "74", "75", "76", "77", "78", "79", "88", "90", "91", "93", "94", "95",
+               "97", "98", "99"}
 
 PHONE_RE = re.compile(
-    r"(?<!\d)(?:\+?998[\s\-()]*)?\(?(\d{2})\)?[\s\-]?(\d{3})[\s\-]?(\d{2})[\s\-]?(\d{2})(?!\d)"
-)
+    r"(?<!\d)(?:\+?998[\s\-()]*)?\(?(\d{2})\)?[\s\-]?(\d{3})[\s\-]?(\d{2})[\s\-]?(\d{2})(?!\d)")
 
 
-def get_phones(text: str):
+def get_phones(text):
     out = []
     for m in PHONE_RE.finditer(text):
         if m.group(1) in VALID_CODES:
@@ -159,34 +138,8 @@ def get_phones(text: str):
     return out
 
 
-# ---------- begona yozuvlarni tozalash ----------
-STRIP_PATTERNS = [
-    r"(?i)\btrassa\s*\|\s*1-qo['’`ʻ‘]?l\s*yuklar\b",
-    r"(?i)\byo['’`ʻ‘]?lda\s*premium\b",
-    r"(?i)\bbirinchi\s*qo['’`ʻ‘]?l\s*yuk\b",
-    r"(?i)\byuk\s*top\s*bot\s*eng\s*ishonchli\s*yuklar\b",
-    r"(?i)\bmanbani\s*ochish\b",
-    r"(?i)\bqabul\s*qilish\b",
-    r"(?i)\bbu\s*dispech\b",
-    r"(?i)\S+\s+sizni\s+ushbu\s+kanalga\s+taklif\s+qildi\b",
-]
-
-
-def clean_source_text(text: str) -> str:
-    cleaned = text
-    for pat in STRIP_PATTERNS:
-        cleaned = re.sub(pat, "", cleaned)
-    lines = [re.sub(r"[ \t]{2,}", " ", line).strip() for line in cleaned.splitlines()]
-    lines = [line for line in lines if line and not re.fullmatch(r"[·|•\-–—]+", line)]
-    return "\n".join(lines).strip()[:MAX_TEXT]
-
-
 # ---------- ma'lumotlarni ajratib olish ----------
-def has_foreign_place(t: str) -> bool:
-    return any(fk in t for fk in FOREIGN_KEYWORDS)
-
-
-def find_places(t: str):
+def find_places(t):
     found, mentions = [], 0
     for name, pat in PLACE_PATTERNS.items():
         ms = list(pat.finditer(t))
@@ -201,26 +154,23 @@ def find_places(t: str):
 
 
 def make_route(found):
-    if not found:
-        return None
     froms = [p for p in found if p[2] == "from"]
     tos = [p for p in found if p[2] == "to"]
     if froms and tos and froms[0][1] != tos[0][1]:
         return f"{froms[0][1]} ➡️ {tos[0][1]}"
     if len(found) >= 2:
-        first_place = found[0][1]
-        second_place = next((p[1] for p in found[1:] if p[1] != first_place), None)
-        if second_place:
-            return f"{first_place} ➡️ {second_place}"
-    return f"📍 {found[0][1]}"
+        return f"{found[0][1]} ➡️ {found[1][1]}"
+    if len(found) == 1:
+        return f"📍 {found[0][1]}"
+    return None
 
 
-def get_weight(t2: str):
+def get_weight(t2):
     m = re.search(r"(\d+(?:[.,]\d+)?)\s*(?:t\b|tn\b|tonna|tonn)", t2)
     return f"{m.group(1).replace(',', '.')} t" if m else None
 
 
-def get_truck(t2: str):
+def get_truck(t2):
     names = []
     if "refrij" in t2 or re.search(r"\bref", t2):
         names.append("Ref fura")
@@ -228,10 +178,8 @@ def get_truck(t2: str):
         names.append("Plashatka")
     if re.search(r"\bten\b|\btent", t2):
         names.append("Tent fura")
-    for key, label in [
-        ("kamaz", "Kamaz"), ("isuzu", "Isuzu"), ("gazel", "Gazel"),
-        ("labo", "Labo"), ("konteyner", "Konteyner"),
-    ]:
+    for key, label in [("kamaz", "Kamaz"), ("isuzu", "Isuzu"), ("gazel", "Gazel"),
+                       ("labo", "Labo"), ("konteyner", "Konteyner")]:
         if re.search(r"\b" + key, t2):
             names.append(label)
     if not names and "fura" in t2:
@@ -239,28 +187,26 @@ def get_truck(t2: str):
     return " / ".join(names) if names else None
 
 
-CARGO_MAP = [
-    ("metal", "Metal"), ("kartoshka", "Kartoshka"), ("kartowka", "Kartoshka"),
-    ("kartoska", "Kartoshka"), ("kartonka", "Kartonka"), ("shakar", "Shakar"),
-    ("sement", "Sement"), ("piyoz", "Piyoz"), ("meva", "Meva"), ("sabzavot", "Sabzavot"),
-    ("mebel", "Mebel"), ("texnika", "Texnika"), ("paxta", "Paxta"), ("bugdoy", "Bug'doy"),
-    ("gisht", "G'isht"), ("taxta", "Taxta"), ("temir", "Temir"), ("komir", "Ko'mir"),
-    ("oziq", "Oziq-ovqat"), ("un", "Un"), ("olma", "Olma"), ("uzum", "Uzum"),
-    ("pomidor", "Pomidor"), ("sabzi", "Sabzi"), ("karobka", "Karobka"),
-    ("rulon", "Rulon"), ("plitka", "Plitka"), ("shifer", "Shifer"),
-    ("armatura", "Armatura"), ("truba", "Truba"), ("shina", "Shina"),
-    ("laminat", "Laminat"), ("dsp", "DSP"), ("gaz blok", "Gaz blok"),
-]
+CARGO_MAP = [("metal", "Metal"), ("kartoshka", "Kartoshka"), ("kartowka", "Kartoshka"),
+             ("kartoska", "Kartoshka"), ("kartonka", "Kartonka"), ("shakar", "Shakar"),
+             ("sement", "Sement"), ("piyoz", "Piyoz"), ("meva", "Meva"), ("sabzavot", "Sabzavot"),
+             ("mebel", "Mebel"), ("texnika", "Texnika"), ("paxta", "Paxta"), ("bugdoy", "Bug'doy"),
+             ("gisht", "G'isht"), ("taxta", "Taxta"), ("temir", "Temir"), ("komir", "Ko'mir"),
+             ("oziq", "Oziq-ovqat"), ("un", "Un"), ("olma", "Olma"), ("uzum", "Uzum"),
+             ("pomidor", "Pomidor"), ("sabzi", "Sabzi"), ("karobka", "Karobka"),
+             ("rulon", "Rulon"), ("plitka", "Plitka"), ("shifer", "Shifer"),
+             ("armatura", "Armatura"), ("truba", "Truba"), ("shina", "Shina"),
+             ("laminat", "Laminat"), ("dsp", "DSP"), ("gaz blok", "Gaz blok")]
 
 
-def get_cargo(t2: str):
+def get_cargo(t2):
     for key, label in CARGO_MAP:
         if re.search(r"\b" + re.escape(key), t2):
             return label
     return None
 
 
-def get_price(t2: str):
+def get_price(t2):
     m = re.search(r"(\d+(?:[.,]\d+)?)\s*(mln|million|ming|k)\b", t2)
     if m:
         unit = "mln so'm" if m.group(2) in ("mln", "million") else "ming so'm"
@@ -273,10 +219,9 @@ def get_price(t2: str):
     return None
 
 
-def build_post(text: str, found, phone: str) -> str:
-    cleaned = clean_source_text(text)
-    t2 = norm(PHONE_RE.sub(" ", cleaned))
-    lines = [f"{BOT_TITLE} ({BOT_USERNAME}) — {BOT_SLOGAN}", ""]
+def build_post(text, found, phone):
+    t2 = norm(PHONE_RE.sub(" ", text))
+    lines = [BRAND, ""]
     route = make_route(found)
     if route:
         lines.append(f"🧭 {route}")
@@ -290,8 +235,7 @@ def build_post(text: str, found, phone: str) -> str:
     if price:
         lines.append(f"💰 Narx: {price}")
     lines.append(f"☎️ Aloqa: +998{phone}")
-    if cleaned:
-        lines += ["", "📝 E'lon:", cleaned]
+    lines += ["", "📝 E'lon:", text.strip()[:MAX_TEXT]]
     return "\n".join(lines)
 
 
@@ -303,23 +247,18 @@ def db():
 def init_db():
     with db() as c:
         c.execute("""CREATE TABLE IF NOT EXISTS posts(
-            chat_id INTEGER,
-            msg_id INTEGER,
-            source_url TEXT,
-            source_title TEXT,
-            phone TEXT,
-            status TEXT DEFAULT 'new',
-            PRIMARY KEY(chat_id, msg_id))""")
-        cols = [r[1] for r in c.execute("PRAGMA table_info(posts)").fetchall()]
-        if "source_title" not in cols:
+            chat_id INTEGER, msg_id INTEGER, source_url TEXT, phone TEXT,
+            status TEXT DEFAULT 'new', PRIMARY KEY(chat_id, msg_id))""")
+        try:
             c.execute("ALTER TABLE posts ADD COLUMN source_title TEXT")
+        except sqlite3.OperationalError:
+            pass   # ustun allaqachon bor
         c.execute("CREATE TABLE IF NOT EXISTS dispatchers(phone TEXT PRIMARY KEY)")
         c.execute("CREATE TABLE IF NOT EXISTS seen(h TEXT PRIMARY KEY, ts REAL)")
         c.execute("CREATE TABLE IF NOT EXISTS phone_log(phone TEXT, ts REAL)")
-        c.execute("CREATE TABLE IF NOT EXISTS bot_users(user_id INTEGER PRIMARY KEY, first_name TEXT)")
 
 
-def check_db(t: str, phone: str):
+def check_db(t, phone):
     now = time.time()
     with db() as c:
         if c.execute("SELECT 1 FROM dispatchers WHERE phone=?", (phone,)).fetchone():
@@ -329,16 +268,14 @@ def check_db(t: str, phone: str):
             return False, "dublikat"
         c.execute("INSERT INTO seen VALUES(?,?)", (h, now))
         c.execute("INSERT INTO phone_log VALUES(?,?)", (phone, now))
-        n = c.execute(
-            "SELECT COUNT(*) FROM phone_log WHERE phone=? AND ts>?",
-            (phone, now - 86400),
-        ).fetchone()[0]
+        n = c.execute("SELECT COUNT(*) FROM phone_log WHERE phone=? AND ts>?",
+                      (phone, now - 86400)).fetchone()[0]
         if n > PHONE_LIMIT:
             return False, "raqam_kop"
     return True, ""
 
 
-def source_link(chat, msg_id: int) -> str:
+def source_link(chat, msg_id):
     uname = getattr(chat, "username", None)
     if uname:
         return f"https://t.me/{uname}/{msg_id}"
@@ -347,17 +284,8 @@ def source_link(chat, msg_id: int) -> str:
     return f"https://t.me/c/{cid}/{msg_id}"
 
 
-def source_name(chat) -> str:
-    title = getattr(chat, "title", None)
-    if title:
-        return str(title).strip()
-    first = getattr(chat, "first_name", None) or ""
-    last = getattr(chat, "last_name", None) or ""
-    full = f"{first} {last}".strip()
-    if full:
-        return full
-    uname = getattr(chat, "username", None)
-    return f"@{uname}" if uname else "Noma'lum manba"
+def source_title(chat):
+    return (getattr(chat, "title", None) or getattr(chat, "username", None) or "Noma'lum")[:100]
 
 
 # ---------- hamma guruh va kanalni tinglash ----------
@@ -390,9 +318,6 @@ async def handler(event):
         return
 
     t = norm(text)
-    if has_foreign_place(t):
-        stats["chet_el_yuki"] += 1
-        return
     if any(b in t for b in BAD_WORDS):
         stats["reklama_soz"] += 1
         return
@@ -402,8 +327,7 @@ async def handler(event):
 
     t_pad = t + " "
     owner = any(o in t_pad for o in OWNER_PHRASES) or (
-        "kerak" in t_pad and any(w in t_pad for w in TRUCK_WORDS)
-    )
+        "kerak" in t_pad and any(w in t_pad for w in TRUCK_WORDS))
     if not owner:
         stats["yuk_egasi_belgisi_yoq"] += 1
         return
@@ -411,16 +335,9 @@ async def handler(event):
     sender = await event.get_sender()
     if getattr(sender, "bot", False):
         return
-    name = " ".join(
-        filter(
-            None,
-            [
-                getattr(sender, "first_name", None),
-                getattr(sender, "last_name", None),
-                getattr(sender, "title", None),
-            ],
-        )
-    ).lower()
+    name = " ".join(filter(None, [getattr(sender, "first_name", None),
+                                  getattr(sender, "last_name", None),
+                                  getattr(sender, "title", None)])).lower()
     if any(w in name for w in ("logist", "dispatch", "dispet", "dispech")):
         stats["yuboruvchi_dispetcher"] += 1
         return
@@ -440,13 +357,10 @@ async def handler(event):
         return
 
     chat = await event.get_chat()
-    item = {
-        "post": build_post(text, found, phone),
-        "src": source_link(chat, event.id),
-        "src_title": source_name(chat),
-        "phone": phone,
-        "ts": time.time(),
-    }
+    item = {"post": build_post(text, found, phone),
+            "src": source_link(chat, event.id),
+            "title": source_title(chat),
+            "phone": phone, "ts": time.time()}
     try:
         cargo_queue.put_nowait(item)
         stats["navbatga_tushdi"] += 1
@@ -454,40 +368,26 @@ async def handler(event):
         stats["navbat_tolgan"] += 1
 
 
-# ---------- kanalga navbat bilan yuborish ----------
-def make_keyboard(status: str = "new"):
-    accept_label = "✅ Qabul qilindi" if status == "accepted" else "✅ Qabul qilish"
-    return {
-        "inline_keyboard": [
-            [{"text": "🔗 Manbani ochish", "callback_data": "show_source"}],
-            [
-                {"text": accept_label, "callback_data": "accept"},
-                {"text": "🚫 Bu dispech", "callback_data": "dispatcher"},
-            ],
-        ]
-    }
-
-
-async def send_item(http: httpx.AsyncClient, item: dict) -> bool:
-    kb = make_keyboard("new")
+# ---------- kanalga navbat bilan yuborish (429 chekloviga tushmaslik uchun) ----------
+# ---------- kanalga navbat bilan yuborish (429 chekloviga tushmaslik uchun) ----------
+async def send_item(http, item):
+    kb = {"inline_keyboard": [
+        [{"text": "🔗 Manbani ochish", "callback_data": "source"}],
+        [{"text": "✅ Qabul qilish", "callback_data": "accept"},
+         {"text": "🚫 Bu dispech", "callback_data": "dispatcher"}],
+    ]}
     for _ in range(4):
         r = await http.post(
             f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage",
-            json={
-                "chat_id": TARGET_CHAT_ID,
-                "text": item["post"],
-                "reply_markup": kb,
-            },
+            json={"chat_id": TARGET_CHAT_ID, "text": item["post"], "reply_markup": kb},
         )
         res = r.json()
         if res.get("ok"):
             mid = res["result"]["message_id"]
             with db() as c:
-                c.execute(
-                    """INSERT OR REPLACE INTO posts(chat_id, msg_id, source_url, source_title, phone, status)
-                       VALUES(?, ?, ?, ?, ?, 'new')""",
-                    (TARGET_CHAT_ID, mid, item["src"], item["src_title"], item["phone"]),
-                )
+                c.execute("INSERT OR REPLACE INTO posts(chat_id,msg_id,source_url,phone,source_title) "
+                          "VALUES(?,?,?,?,?)",
+                          (TARGET_CHAT_ID, mid, item["src"], item["phone"], item["title"]))
             stats["yuborildi"] += 1
             return True
         if res.get("error_code") == 429:
@@ -498,179 +398,6 @@ async def send_item(http: httpx.AsyncClient, item: dict) -> bool:
         print("Yuborishda xato:", res)
         return False
     return False
-
-
-# ---------- tugmalar, /start va kanalga a'zo bo'lganda shaxsiy bot xabari ----------
-async def answer_callback(http: httpx.AsyncClient, cq_id: str, text: str, show_alert: bool = False):
-    await http.post(
-        f"https://api.telegram.org/bot{BOT_TOKEN}/answerCallbackQuery",
-        json={
-            "callback_query_id": cq_id,
-            "text": text[:200],
-            "show_alert": show_alert,
-        },
-    )
-
-
-async def send_bot_dm(http: httpx.AsyncClient, user_id: int, text: str):
-    try:
-        r = await http.post(
-            f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage",
-            json={"chat_id": user_id, "text": text},
-        )
-        res = r.json()
-        if not res.get("ok"):
-            print(f"Shaxsiy xabar yuborilmadi ({user_id}):", res)
-    except Exception as e:
-        print(f"Shaxsiy xabar xatosi ({user_id}):", e)
-
-
-async def handle_message_update(http: httpx.AsyncClient, msg: dict):
-    chat = msg.get("chat") or {}
-    from_user = msg.get("from") or {}
-    if chat.get("type") == "private" and from_user.get("id"):
-        uid = int(from_user["id"])
-        fname = from_user.get("first_name") or ""
-        with db() as c:
-            c.execute(
-                "INSERT OR REPLACE INTO bot_users(user_id, first_name) VALUES(?, ?)",
-                (uid, fname),
-            )
-        txt = (msg.get("text") or "").strip()
-        if txt.startswith("/start"):
-            await send_bot_dm(
-                http,
-                uid,
-                f"Assalomu alaykum! Siz {BOT_TITLE} ({BOT_USERNAME}) — {BOT_SLOGAN} botidasiz.\n\n"
-                "Kanalga a'zo bo'lganingizda ham yangi yuklar va muhim xabarlar haqida shu yerda xabardor bo'lasiz.",
-            )
-
-
-async def handle_chat_member_update(http: httpx.AsyncClient, cm: dict):
-    chat = cm.get("chat") or {}
-    if int(chat.get("id") or 0) != TARGET_CHAT_ID:
-        return
-    old_status = (cm.get("old_chat_member") or {}).get("status")
-    new_status = (cm.get("new_chat_member") or {}).get("status")
-    user = (cm.get("new_chat_member") or {}).get("user") or {}
-    uid = user.get("id")
-    if not uid:
-        return
-
-    joined_statuses = {"member", "administrator", "creator"}
-    if old_status not in joined_statuses and new_status in joined_statuses:
-        with db() as c:
-            c.execute(
-                "INSERT OR IGNORE INTO bot_users(user_id, first_name) VALUES(?, ?)",
-                (int(uid), user.get("first_name") or ""),
-            )
-        await send_bot_dm(
-            http,
-            int(uid),
-            f"Tabriklaymiz! Siz kanalga a'zo bo'ldingiz.\n"
-            f"Bot: {BOT_TITLE} ({BOT_USERNAME}) — {BOT_SLOGAN}.\n"
-            "Eng yangi 1-qo'l yuk e'lonlarini shu bot orqali kuzatib boring!",
-        )
-
-
-async def handle_callback(http: httpx.AsyncClient, cq: dict):
-    cq_id = cq["id"]
-    data = cq.get("data", "")
-    from_user = cq.get("from") or {}
-    uid = from_user.get("id")
-    if uid:
-        with db() as c:
-            c.execute(
-                "INSERT OR IGNORE INTO bot_users(user_id, first_name) VALUES(?, ?)",
-                (int(uid), from_user.get("first_name") or ""),
-            )
-
-    msg = cq.get("message") or {}
-    chat_id = (msg.get("chat") or {}).get("id")
-    msg_id = msg.get("message_id")
-
-    if not chat_id or not msg_id:
-        await answer_callback(http, cq_id, "Xabar topilmadi")
-        return
-
-    with db() as c:
-        row = c.execute(
-            "SELECT source_url, source_title, phone, status FROM posts WHERE chat_id=? AND msg_id=?",
-            (chat_id, msg_id),
-        ).fetchone()
-
-    src_url = row[0] if row and row[0] else "Havola topilmadi"
-    src_title = row[1] if row and row[1] else "Noma'lum manba"
-    phone = row[2] if row and row[2] else ""
-    status = row[3] if row and row[3] else "new"
-
-    if data == "show_source":
-        info = f"Manba: {src_title}\nHavola: {src_url}"
-        await answer_callback(http, cq_id, info, show_alert=True)
-        return
-
-    if data == "accept":
-        if status == "accepted":
-            await answer_callback(http, cq_id, "Bu yuk allaqachon qabul qilingan.")
-            return
-
-        with db() as c:
-            c.execute(
-                "UPDATE posts SET status='accepted' WHERE chat_id=? AND msg_id=?",
-                (chat_id, msg_id),
-            )
-
-        await http.post(
-            f"https://api.telegram.org/bot{BOT_TOKEN}/editMessageReplyMarkup",
-            json={
-                "chat_id": chat_id,
-                "message_id": msg_id,
-                "reply_markup": make_keyboard("accepted"),
-            },
-        )
-        await answer_callback(http, cq_id, "Qabul qilindi!")
-        return
-
-    if data == "dispatcher":
-        if phone:
-            with db() as c:
-                c.execute("INSERT OR IGNORE INTO dispatchers(phone) VALUES(?)", (phone,))
-                c.execute(
-                    "UPDATE posts SET status='dispatcher' WHERE chat_id=? AND msg_id=?",
-                    (chat_id, msg_id),
-                )
-        await http.post(
-            f"https://api.telegram.org/bot{BOT_TOKEN}/deleteMessage",
-            json={"chat_id": chat_id, "message_id": msg_id},
-        )
-        await answer_callback(http, cq_id, "Dispetcher bazaga qo'shildi va xabar o'chirildi.")
-
-
-async def bot_callback_poller():
-    offset = 0
-    allowed = json.dumps(["message", "callback_query", "chat_member"])
-    async with httpx.AsyncClient(timeout=35) as http:
-        while True:
-            try:
-                r = await http.get(
-                    f"https://api.telegram.org/bot{BOT_TOKEN}/getUpdates",
-                    params={"offset": offset, "timeout": 25, "allowed_updates": allowed},
-                )
-                data = r.json()
-                if data.get("ok"):
-                    for upd in data.get("result", []):
-                        offset = upd["update_id"] + 1
-                        if "message" in upd:
-                            await handle_message_update(http, upd["message"])
-                        if "callback_query" in upd:
-                            await handle_callback(http, upd["callback_query"])
-                        if "chat_member" in upd:
-                            await handle_chat_member_update(http, upd["chat_member"])
-                else:
-                    await asyncio.sleep(3)
-            except Exception as e:
-                print("Callback poller xatosi:", e)
-                await asyncio.sleep(3)
 
 
 async def queue_sender():
@@ -703,7 +430,6 @@ async def main():
     await client.start()
     await client.get_dialogs()
     asyncio.create_task(queue_sender())
-    asyncio.create_task(bot_callback_poller())
     asyncio.create_task(stats_printer())
     print("Userbot ishga tushdi: hamma guruh va kanallar tinglanmoqda")
     await client.run_until_disconnected()
