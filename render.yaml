@@ -1,0 +1,27 @@
+services:
+  - type: worker
+    name: yuk-bot-worker
+    env: python
+    buildCommand: pip install -r requirements.txt
+    startCommand: python main.py
+    envVars:
+      - key: BOT_TOKEN
+        sync: false
+      - key: REQUIRED_CHANNEL_ID
+        sync: false
+      - key: REQUIRED_CHANNEL_URL
+        sync: false
+      - key: REQUIRED_BOT_USERNAME
+        sync: false
+      - key: REQUIRED_BOT_URL
+        sync: false
+      - key: ADMIN_ID
+        sync: false
+      - key: DB_PATH
+        value: yuk_top_v2.db
+      - key: CARD_NUMBER
+        sync: false
+      - key: CARD_HOLDER
+        sync: false
+      - key: DISPATCHER_PHONE
+        sync: false
