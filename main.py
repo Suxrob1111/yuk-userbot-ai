@@ -1,5 +1,5 @@
 <<<<<<< HEAD
-﻿import asyncio
+п»їimport asyncio
 import os
 import sys
 
@@ -42,7 +42,7 @@ async def main():
 if __name__ == "__main__":
     asyncio.run(main())
 =======
-﻿try:
+п»їtry:
     from dotenv import load_dotenv
     load_dotenv()
 except ImportError:
@@ -226,11 +226,11 @@ async def is_channel_member(user_id: int) -> bool:
 def subscribe_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
-            [InlineKeyboardButton(text="📢 Kanalga a'zo bo'lish", url=REQUIRED_CHANNEL_URL)],
-            [InlineKeyboardButton(text="🤖 Botga a'zo bo'lish", url=REQUIRED_BOT_URL)],
+            [InlineKeyboardButton(text="рџ“ў Kanalga a'zo bo'lish", url=REQUIRED_CHANNEL_URL)],
+            [InlineKeyboardButton(text="рџ¤– Botga a'zo bo'lish", url=REQUIRED_BOT_URL)],
             [
                 InlineKeyboardButton(
-                    text="✅ A'zo bo'ldim (Tekshirish)", callback_data="check_sub"
+                    text="вњ… A'zo bo'ldim (Tekshirish)", callback_data="check_sub"
                 )
             ],
         ]
@@ -241,15 +241,15 @@ def active_access_keyboard(expires: datetime) -> InlineKeyboardMarkup:
     exp_str = expires.astimezone(timezone(timedelta(hours=5))).strftime("%d.%m.%Y %H:%M")
     return InlineKeyboardMarkup(
         inline_keyboard=[
-            [InlineKeyboardButton(text="🚚 Kanalga kirish", url=REQUIRED_CHANNEL_URL)],
+            [InlineKeyboardButton(text="рџљљ Kanalga kirish", url=REQUIRED_CHANNEL_URL)],
             [
                 InlineKeyboardButton(
-                    text=f"⏳ Limit tugaydi: {exp_str}", callback_data="limit_info"
+                    text=f"вЏі Limit tugaydi: {exp_str}", callback_data="limit_info"
                 )
             ],
             [
                 InlineKeyboardButton(
-                    text="📞 Dispetcher bilan bog'lanish", callback_data="contact_dispatch"
+                    text="рџ“ћ Dispetcher bilan bog'lanish", callback_data="contact_dispatch"
                 )
             ],
         ]
@@ -261,22 +261,22 @@ def paid_plans_keyboard() -> InlineKeyboardMarkup:
         inline_keyboard=[
             [
                 InlineKeyboardButton(
-                    text="💳 1 kunlik limit — 10 000 so'm", callback_data="plan:1d"
+                    text="рџ’і 1 kunlik limit вЂ” 10 000 so'm", callback_data="plan:1d"
                 )
             ],
             [
                 InlineKeyboardButton(
-                    text="💳 1 haftalik limit — 25 000 so'm", callback_data="plan:7d"
+                    text="рџ’і 1 haftalik limit вЂ” 25 000 so'm", callback_data="plan:7d"
                 )
             ],
             [
                 InlineKeyboardButton(
-                    text="💳 1 oylik limit — 70 000 so'm", callback_data="plan:30d"
+                    text="рџ’і 1 oylik limit вЂ” 70 000 so'm", callback_data="plan:30d"
                 )
             ],
             [
                 InlineKeyboardButton(
-                    text="📞 Dispetcher bilan bog'lanish", callback_data="contact_dispatch"
+                    text="рџ“ћ Dispetcher bilan bog'lanish", callback_data="contact_dispatch"
                 )
             ],
         ]
@@ -286,12 +286,12 @@ def paid_plans_keyboard() -> InlineKeyboardMarkup:
 def paid_plans_text(header: str) -> str:
     return (
         f"{header}\n\n"
-        "🔒 <b>Bepul kanal kirishi yakunlandi.</b>\n"
+        "рџ”’ <b>Bepul kanal kirishi yakunlandi.</b>\n"
         "Davom etish uchun faqat <b>pulli limitlar</b> mavjud:\n\n"
-        "• <b>1 kunlik limit:</b> 10 000 so'm\n"
-        "• <b>1 haftalik limit:</b> 25 000 so'm\n"
-        "• <b>1 oylik limit:</b> 70 000 so'm\n\n"
-        f"📞 <b>Dispetcher uchun bog'lanish:</b> <code>{DISPATCH_PHONE}</code>"
+        "вЂў <b>1 kunlik limit:</b> 10 000 so'm\n"
+        "вЂў <b>1 haftalik limit:</b> 25 000 so'm\n"
+        "вЂў <b>1 oylik limit:</b> 70 000 so'm\n\n"
+        f"рџ“ћ <b>Dispetcher uchun bog'lanish:</b> <code>{DISPATCH_PHONE}</code>"
     )
 
 
@@ -306,9 +306,9 @@ async def cmd_start(message: Message) -> None:
     if is_active and expires:
         exp_uz = expires.astimezone(timezone(timedelta(hours=5))).strftime("%d.%m.%Y %H:%M")
         await message.answer(
-            f"✅ Sizda faol limit mavjud!\n"
-            f"⏳ Tugash vaqti: <b>{exp_uz}</b>\n\n"
-            f"📞 Dispetcher uchun bog'lanish: <code>{DISPATCH_PHONE}</code>",
+            f"вњ… Sizda faol limit mavjud!\n"
+            f"вЏі Tugash vaqti: <b>{exp_uz}</b>\n\n"
+            f"рџ“ћ Dispetcher uchun bog'lanish: <code>{DISPATCH_PHONE}</code>",
             parse_mode="HTML",
             reply_markup=active_access_keyboard(expires),
         )
@@ -316,17 +316,17 @@ async def cmd_start(message: Message) -> None:
 
     if status_type == "expired":
         await message.answer(
-            paid_plans_text("⏳ <b>Limitingiz tugagan!</b>"),
+            paid_plans_text("вЏі <b>Limitingiz tugagan!</b>"),
             parse_mode="HTML",
             reply_markup=paid_plans_keyboard(),
         )
         return
 
     await message.answer(
-        "🚚 <b>Yuk Top Bot</b>ga xush kelibsiz!\n\n"
+        "рџљљ <b>Yuk Top Bot</b>ga xush kelibsiz!\n\n"
         "Botdan foydalanish va <b>48 soatlik bepul limit</b> olish uchun "
         "<b>majburiy</b> ravishda quyidagi <b>kanal</b> va <b>bot</b>ga a'zo bo'ling.\n\n"
-        "A'zo bo'lgach, pastdagi <b>«✅ A'zo bo'ldim (Tekshirish)»</b> tugmasini bosing.",
+        "A'zo bo'lgach, pastdagi <b>В«вњ… A'zo bo'ldim (Tekshirish)В»</b> tugmasini bosing.",
         parse_mode="HTML",
         reply_markup=subscribe_keyboard(),
     )
@@ -343,7 +343,7 @@ async def cb_check_sub(callback: CallbackQuery) -> None:
     if is_active and expires:
         await callback.answer("Limitingiz allaqachon faol!", show_alert=False)
         await callback.message.edit_text(
-            "✅ Sizda faol limit mavjud. Kanalga kirishingiz mumkin.",
+            "вњ… Sizda faol limit mavjud. Kanalga kirishingiz mumkin.",
             reply_markup=active_access_keyboard(expires),
         )
         return
@@ -351,7 +351,7 @@ async def cb_check_sub(callback: CallbackQuery) -> None:
     if status_type == "expired":
         await callback.answer("48 soatlik bepul limit tugagan.", show_alert=True)
         await callback.message.edit_text(
-            paid_plans_text("⏳ <b>48 soatlik bepul limit tugagan!</b>"),
+            paid_plans_text("вЏі <b>48 soatlik bepul limit tugagan!</b>"),
             parse_mode="HTML",
             reply_markup=paid_plans_keyboard(),
         )
@@ -360,7 +360,7 @@ async def cb_check_sub(callback: CallbackQuery) -> None:
     in_channel = await is_channel_member(uid)
     if not in_channel:
         await callback.answer(
-            "❌ Avval kanalga a'zo bo'ling va botga kirib, qayta tekshiring!",
+            "вќЊ Avval kanalga a'zo bo'ling va botga kirib, qayta tekshiring!",
             show_alert=True,
         )
         return
@@ -368,12 +368,12 @@ async def cb_check_sub(callback: CallbackQuery) -> None:
     expires = grant_trial_48h(uid)
     exp_uz = expires.astimezone(timezone(timedelta(hours=5))).strftime("%d.%m.%Y %H:%M")
 
-    await callback.answer("🎉 Sizga 48 soatlik limit berildi!", show_alert=True)
+    await callback.answer("рџЋ‰ Sizga 48 soatlik limit berildi!", show_alert=True)
     await callback.message.edit_text(
-        "🎉 <b>Sizga 48 soatlik limit berildi!</b>\n\n"
-        f"⏳ Limit amal qilish muddati: <b>{exp_uz}</b> gacha.\n"
+        "рџЋ‰ <b>Sizga 48 soatlik limit berildi!</b>\n\n"
+        f"вЏі Limit amal qilish muddati: <b>{exp_uz}</b> gacha.\n"
         "48 soat tugagach kanal o'chib, faqat pulli limitlar qoladi.\n\n"
-        f"📞 Dispetcher uchun bog'lanish: <code>{DISPATCH_PHONE}</code>",
+        f"рџ“ћ Dispetcher uchun bog'lanish: <code>{DISPATCH_PHONE}</code>",
         parse_mode="HTML",
         reply_markup=active_access_keyboard(expires),
     )
@@ -393,10 +393,10 @@ async def cb_plan(callback: CallbackQuery) -> None:
     await callback.answer(f"{title} ({price})", show_alert=False)
 
     msg = (
-        f"💳 <b>{title}</b> — <b>{price}</b>\n\n"
+        f"рџ’і <b>{title}</b> вЂ” <b>{price}</b>\n\n"
         "Limitni faollashtirish uchun dispetcher bilan bog'laning:\n"
-        f"📞 Dispetcher uchun bog'lanish: <code>{DISPATCH_PHONE}</code>\n"
-        f"🆔 Sizning ID: <code>{callback.from_user.id}</code>"
+        f"рџ“ћ Dispetcher uchun bog'lanish: <code>{DISPATCH_PHONE}</code>\n"
+        f"рџ†” Sizning ID: <code>{callback.from_user.id}</code>"
     )
     if callback.message:
         await callback.message.answer(msg, parse_mode="HTML")
@@ -407,7 +407,7 @@ async def cb_contact_dispatch(callback: CallbackQuery) -> None:
     await callback.answer(f"Dispetcher: {DISPATCH_PHONE}", show_alert=True)
     if callback.message:
         await callback.message.answer(
-            f"📞 <b>Dispetcher uchun bog'lanish:</b> <code>{DISPATCH_PHONE}</code>",
+            f"рџ“ћ <b>Dispetcher uchun bog'lanish:</b> <code>{DISPATCH_PHONE}</code>",
             parse_mode="HTML",
         )
 
@@ -448,8 +448,8 @@ async def cmd_give(message: Message) -> None:
     exp_uz = exp.astimezone(timezone(timedelta(hours=5))).strftime("%d.%m.%Y %H:%M")
 
     await message.answer(
-        f"✅ <code>{target_id}</code> ga <b>{plan_title}</b> berildi.\n"
-        f"⏳ Tugash vaqti: <b>{exp_uz}</b>",
+        f"вњ… <code>{target_id}</code> ga <b>{plan_title}</b> berildi.\n"
+        f"вЏі Tugash vaqti: <b>{exp_uz}</b>",
         parse_mode="HTML",
     )
 
