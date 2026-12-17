@@ -1,5 +1,4 @@
-<<<<<<< HEAD
-п»їimport asyncio
+import asyncio
 import os
 import sys
 
