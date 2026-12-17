@@ -1,0 +1,4 @@
+telethon
+httpx
+python-dotenv
+aiogram>=3.7

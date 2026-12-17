@@ -1,0 +1,728 @@
+import asyncio
+import html
+import os
+import re
+import sqlite3
+import time
+from datetime import datetime, timedelta, timezone
+
+from aiogram import Bot, Dispatcher, F
+from aiogram.exceptions import TelegramForbiddenError
+from aiogram.filters import Command, CommandStart
+from aiogram.types import (CallbackQuery, ChatJoinRequest, InlineKeyboardButton,
+                           InlineKeyboardMarkup, Message)
+from dotenv import load_dotenv
+from telethon import events
+
+load_dotenv(override=True)
+
+BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
+TARGET_CHAT_ID = int(os.getenv("TARGET_CHAT_ID"))
+CARD_NUMBER = os.getenv("CARD_NUMBER", "").strip()
+CLIENT_NAME = os.getenv("CLIENT_NAME", "").strip()
+ADMIN_IDS = {int(x) for x in os.getenv("ADMIN_IDS", "").replace(" ", "").split(",") if x.isdigit()}
+BANK_CHATS = [x.strip() for x in os.getenv("BANK_CHATS", "").split(",") if x.strip()]
+DATA_DIR = os.getenv("DATA_DIR", ".")
+os.makedirs(DATA_DIR, exist_ok=True)
+SUB_DB = os.path.join(DATA_DIR, "subscribers.db")
+CARGO_DB = os.path.join(DATA_DIR, "cargo_moderation.db")
+TZ = timezone(timedelta(hours=5))   # Toshkent vaqti
+
+ADMIN_NAME = "Ozoda"
+ADMIN_PHONE = os.getenv("ADMIN_PHONE", "+998504775991")
+ADMIN_PHONE_VIEW = "+998 50 477 59 91"
+
+TRIAL_HOURS = 48
+PAY_WINDOW = 3600                   # to'lov kutish vaqti (soniya)
+AUTO_PAY = bool(BANK_CHATS)
+PLANS = {
+    "day": ("1 kunlik", 1, 10000),
+    "week": ("1 haftalik", 7, 25000),
+    "month": ("1 oylik", 30, 70000),
+}
+EXPENSE_WORDS = ["➖", "chiqim", "списан", "spisan", "xarid", "покупк", "оплата", "oplata", "debit"]
+
+if not BOT_TOKEN:
+    raise RuntimeError("BOT_TOKEN kiritilmagan")
+if not ADMIN_IDS:
+    print("DIQQAT: ADMIN_IDS kiritilmagan, to'lovlarni tasdiqlaydigan admin yo'q!")
+if not CARD_NUMBER:
+    print("DIQQAT: CARD_NUMBER kiritilmagan")
+
+bot = Bot(token=BOT_TOKEN)
+dp = Dispatcher()
+
+
+# ---------- yordamchi funksiyalar ----------
+def money(n):
+    return f"{n:,}".replace(",", " ")
+
+
+def fmt_dt(ts):
+    return datetime.fromtimestamp(ts, TZ).strftime("%d.%m.%Y %H:%M")
+
+
+def sdb():
+    return sqlite3.connect(SUB_DB)
+
+
+def cdb():
+    return sqlite3.connect(CARGO_DB)
+
+
+def init_sub_db():
+    with sdb() as c:
+        c.execute("""CREATE TABLE IF NOT EXISTS users(
+            user_id INTEGER PRIMARY KEY, username TEXT, full_name TEXT,
+            trial_used INTEGER DEFAULT 0, expires_at REAL DEFAULT 0,
+            kicked INTEGER DEFAULT 0, reminded INTEGER DEFAULT 0,
+            pending_plan TEXT, created REAL)""")
+        c.execute("""CREATE TABLE IF NOT EXISTS payments(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, plan TEXT,
+            amount INTEGER, status TEXT DEFAULT 'pending', created REAL)""")
+        c.execute("CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT)")
+
+
+def get_setting(key):
+    with sdb() as c:
+        r = c.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+    return r[0] if r else None
+
+
+def set_setting(key, value):
+    with sdb() as c:
+        c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)", (key, value))
+
+
+def get_user(uid):
+    with sdb() as c:
+        c.row_factory = sqlite3.Row
+        r = c.execute("SELECT * FROM users WHERE user_id=?", (uid,)).fetchone()
+    return dict(r) if r else None
+
+
+def upsert_user(u):
+    with sdb() as c:
+        c.execute("INSERT OR IGNORE INTO users(user_id,username,full_name,created) VALUES(?,?,?,?)",
+                  (u.id, u.username or "", u.full_name or "", time.time()))
+        c.execute("UPDATE users SET username=?, full_name=? WHERE user_id=?",
+                  (u.username or "", u.full_name or "", u.id))
+
+
+def update_user(uid, **fields):
+    keys = ", ".join(f"{k}=?" for k in fields)
+    with sdb() as c:
+        c.execute(f"UPDATE users SET {keys} WHERE user_id=?", (*fields.values(), uid))
+
+
+def extend(uid, days):
+    row = get_user(uid)
+    base = max(time.time(), row["expires_at"] if row else 0)
+    new = base + days * 86400
+    update_user(uid, expires_at=new, kicked=0, reminded=0)
+    return new
+
+
+def is_active(uid):
+    if uid in ADMIN_IDS:
+        return True
+    row = get_user(uid)
+    return bool(row and row["expires_at"] > time.time())
+
+
+def tariff_text():
+    lines = ["💳 Tariflar:"]
+    for name, days, price in PLANS.values():
+        lines.append(f"• {name} — {money(price)} so'm")
+    return "\n".join(lines)
+
+
+def status_text(uid):
+    if uid in ADMIN_IDS:
+        return "👑 Siz adminsiz, cheklov yo'q."
+    row = get_user(uid)
+    now = time.time()
+    if row and row["expires_at"] > now:
+        hours = int((row["expires_at"] - now) // 3600)
+        return (f"✅ Obunangiz faol.\nTugash vaqti: {fmt_dt(row['expires_at'])}\n"
+                f"Qolgan: {hours // 24} kun {hours % 24} soat")
+    return "❌ Obunangiz yo'q yoki muddati tugagan."
+
+
+def main_kb():
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="💳 Obuna sotib olish", callback_data="buy")],
+        [InlineKeyboardButton(text="📊 Mening obunam", callback_data="me")],
+        [InlineKeyboardButton(text="📞 Adminga murojaat", callback_data="contact")],
+    ])
+
+
+def plans_kb():
+    rows = [[InlineKeyboardButton(text=f"{name} · {money(price)} so'm", callback_data=f"plan:{key}")]
+            for key, (name, days, price) in PLANS.items()]
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+# ---------- kanalga kirish (so'rov orqali, faqat bot tasdiqlaydi) ----------
+async def get_join_link():
+    link = get_setting("join_link")
+    if link:
+        return link
+    try:
+        l = await bot.create_chat_invite_link(TARGET_CHAT_ID, name="Yuk Top Bot",
+                                              creates_join_request=True)
+        set_setting("join_link", l.invite_link)
+        return l.invite_link
+    except Exception as e:
+        print("Havola yaratib bo'lmadi (bot kanalda adminmi?):", e)
+        return None
+
+
+async def is_member(uid):
+    try:
+        mem = await bot.get_chat_member(TARGET_CHAT_ID, uid)
+        return mem.status in ("member", "administrator", "creator")
+    except Exception:
+        return False
+
+
+async def try_approve(uid):
+    try:
+        await bot.approve_chat_join_request(TARGET_CHAT_ID, uid)
+        return True
+    except Exception:
+        return False
+
+
+async def send_access(uid, intro):
+    if await is_member(uid):
+        text = intro + "\n\n✅ Siz kanaldasiz."
+    elif await try_approve(uid):
+        text = intro + "\n\n✅ So'rovingiz tasdiqlandi, kanalga qo'shildingiz."
+    else:
+        link = await get_join_link()
+        if link:
+            text = (intro + "\n\n🔗 Kanalga kirish uchun havolani bosing va «Qo'shilish so'rovi»ni yuboring. "
+                            f"So'rovingiz avtomatik qabul qilinadi:\n{link}")
+        else:
+            text = intro + "\n\n⚠️ Havola yaratib bo'lmadi. Admin bilan bog'laning."
+    await bot.send_message(uid, text, reply_markup=main_kb())
+
+
+@dp.chat_join_request(F.chat.id == TARGET_CHAT_ID)
+async def on_join_request(req: ChatJoinRequest):
+    uid = req.from_user.id
+    upsert_user(req.from_user)
+    if is_active(uid):
+        try:
+            await bot.approve_chat_join_request(TARGET_CHAT_ID, uid)
+        except Exception as e:
+            print("So'rovni tasdiqlab bo'lmadi:", e)
+        return
+    row = get_user(uid)
+    me = await bot.get_me()
+    kb = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="🤖 Botni ochish", url=f"https://t.me/{me.username}?start=join")]])
+    if not row["trial_used"]:
+        text = (f"👋 Kanalga kirish uchun avval botga o'ting va /start bosing.\n"
+                f"Sizga {TRIAL_HOURS} soatlik BEPUL sinov beriladi.")
+    else:
+        text = ("⛔ Obuna muddatingiz tugagan. Botga o'tib to'lov qiling, "
+                "to'lov tasdiqlangach kanalga avtomatik qabul qilinasiz.")
+    try:
+        await bot.send_message(req.user_chat_id, text, reply_markup=kb)
+    except Exception as e:
+        print("So'rov yuborganga yozib bo'lmadi:", e)
+
+
+# ---------- obuna: foydalanuvchi qismi ----------
+@dp.message(CommandStart(), F.chat.type == "private")
+async def cmd_start(m: Message):
+    u = m.from_user
+    upsert_user(u)
+    if u.id in ADMIN_IDS:
+        await m.answer("👑 Assalomu alaykum, admin!\n\n/stats — statistika\n"
+                       "/give <user_id> <kun> — qo'lda obuna berish\n"
+                       "/link — kanalga qo'shilish havolasi\n"
+                       "/testbank <matn> — bank xabarini sinash", reply_markup=main_kb())
+        return
+    row = get_user(u.id)
+    now = time.time()
+    if not row["trial_used"] and row["expires_at"] <= now:
+        exp = now + TRIAL_HOURS * 3600
+        update_user(u.id, trial_used=1, expires_at=exp, kicked=0, reminded=0)
+        await send_access(u.id, f"🎁 Xush kelibsiz! Yuk Top Bot — eng ishonchli birinchi qo'l yuklar.\n\n"
+                                f"Sizga {TRIAL_HOURS} soatlik BEPUL limit berildi.\n"
+                                f"Tugash vaqti: {fmt_dt(exp)}")
+        return
+    if row["expires_at"] > now:
+        await send_access(u.id, status_text(u.id))
+        return
+    await m.answer("⛔ Obuna muddatingiz tugagan.\n\n" + tariff_text(), reply_markup=main_kb())
+
+
+@dp.message(Command("me"), F.chat.type == "private")
+async def cmd_me(m: Message):
+    await m.answer(status_text(m.from_user.id), reply_markup=main_kb())
+
+
+@dp.callback_query(F.data == "me")
+async def cb_me(cb: CallbackQuery):
+    await cb.message.answer(status_text(cb.from_user.id), reply_markup=main_kb())
+    await cb.answer()
+
+
+def contact_text():
+    return (f"📞 <b>Adminga murojaat</b>\n\n"
+            f"{html.escape(ADMIN_NAME)}\n"
+            f"Telefon: <code>{html.escape(ADMIN_PHONE_VIEW)}</code>\n\n"
+            f"Savol, to'lov yoki muammo bo'lsa, shu raqamga qo'ng'iroq qiling yoki Telegramdan yozing.")
+
+
+async def send_contact(chat_id):
+    await bot.send_message(chat_id, contact_text(), parse_mode="HTML")
+    try:
+        await bot.send_contact(chat_id, phone_number=ADMIN_PHONE, first_name=ADMIN_NAME)
+    except Exception as e:
+        print("Kontakt kartasini yuborib bo'lmadi:", e)
+
+
+@dp.callback_query(F.data == "contact")
+async def cb_contact(cb: CallbackQuery):
+    await send_contact(cb.from_user.id)
+    await cb.answer()
+
+
+@dp.message(Command("admin"), F.chat.type == "private")
+async def cmd_admin(m: Message):
+    await send_contact(m.from_user.id)
+
+
+@dp.callback_query(F.data == "buy")
+async def cb_buy(cb: CallbackQuery):
+    await cb.message.answer(tariff_text() + "\n\nTarifni tanlang:", reply_markup=plans_kb())
+    await cb.answer()
+
+
+def new_payment(uid, plan):
+    name, days, price = PLANS[plan]
+    now = time.time()
+    with sdb() as c:
+        c.execute("UPDATE payments SET status='expired' WHERE status='pending' AND created<=?",
+                  (now - PAY_WINDOW,))
+        c.execute("UPDATE payments SET status='expired' WHERE status='pending' AND user_id=?", (uid,))
+        n = 0
+        if AUTO_PAY:
+            used = {r[0] for r in c.execute("SELECT amount FROM payments WHERE status='pending'").fetchall()}
+            n = 1
+            while price + n in used:
+                n += 1
+        amount = price + n
+        cur = c.execute("INSERT INTO payments(user_id,plan,amount,created) VALUES(?,?,?,?)",
+                        (uid, plan, amount, now))
+        pid = cur.lastrowid
+    return pid, amount
+
+
+def paid_kb(pid):
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="✅ To'lov qildim", callback_data=f"paid:{pid}")]])
+
+
+@dp.callback_query(F.data.startswith("plan:"))
+async def cb_plan(cb: CallbackQuery):
+    key = cb.data.split(":", 1)[1]
+    if key not in PLANS:
+        await cb.answer()
+        return
+    upsert_user(cb.from_user)
+    pid, amount = new_payment(cb.from_user.id, key)
+    name, days, price = PLANS[key]
+    if AUTO_PAY:
+        extra = (f"⚠️ Aynan <b>{money(amount)} so'm</b> yuboring (boshqa summa emas). "
+                 f"Shu summa orqali to'lovingiz avtomatik aniqlanadi.\n"
+                 f"⏱ To'lov 60 daqiqa ichida kutiladi.\n\n"
+                 f"Pul kartaga tushgach bot o'zi kanalga kirish havolasini yuboradi. "
+                 f"5 daqiqa ichida javob kelmasa, «✅ To'lov qildim» tugmasini bosing.")
+    else:
+        extra = ("Pulni yuqoridagi kartaga o'tkazing, so'ng pastdagi <b>«✅ To'lov qildim»</b> tugmasini bosing. "
+                 "Admin kartani tekshirib tasdiqlaydi va kanalga kirish havolasi sizga yuboriladi.\n"
+                 "Xohlasangiz, chek rasmini ham shu botga yuborishingiz mumkin.")
+    await cb.message.answer(
+        f"💳 <b>To'lov</b>\n\nTarif: <b>{name}</b>\nSumma: <b>{money(amount)} so'm</b>\n\n"
+        f"Karta raqami:\n<code>{html.escape(CARD_NUMBER)}</code>\n"
+        f"Karta egasi: <b>{html.escape(CLIENT_NAME)}</b>\n\n{extra}",
+        parse_mode="HTML", reply_markup=paid_kb(pid))
+    await cb.answer()
+
+
+@dp.callback_query(F.data.startswith("paid:"))
+async def cb_paid(cb: CallbackQuery):
+    pid = int(cb.data.split(":", 1)[1])
+    u = cb.from_user
+    with sdb() as c:
+        r = c.execute("SELECT user_id, plan, amount, status FROM payments WHERE id=?", (pid,)).fetchone()
+    if not r or r[0] != u.id:
+        await cb.answer("To'lov topilmadi", show_alert=True)
+        return
+    _, plan, amount, status = r
+    if status == "approved":
+        await cb.answer("To'lovingiz allaqachon tasdiqlangan.", show_alert=True)
+        return
+    if status == "rejected":
+        await cb.answer("Bu to'lov rad etilgan. Qaytadan tarif tanlang.", show_alert=True)
+        return
+    if not ADMIN_IDS:
+        await cb.answer("Admin sozlanmagan. Keyinroq urinib ko'ring.", show_alert=True)
+        return
+    if get_setting(f"notified:{pid}"):
+        await cb.answer("So'rovingiz adminga yuborilgan, tasdiqlashni kuting.", show_alert=True)
+        return
+    set_setting(f"notified:{pid}", "1")
+    name = PLANS[plan][0]
+    text = (f"💰 To'lov so'rovi #{pid}\n"
+            f"Foydalanuvchi: {u.full_name} (@{u.username or '-'})\n"
+            f"ID: {u.id}\nTarif: {name}\nSumma: {money(amount)} so'm\n\n"
+            f"Kartangizga pul tushganini tekshiring va tasdiqlang.")
+    kb = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="✅ Tasdiqlash", callback_data=f"pay_ok:{pid}"),
+        InlineKeyboardButton(text="❌ Rad etish", callback_data=f"pay_no:{pid}"),
+    ]])
+    sent = 0
+    for admin in ADMIN_IDS:
+        try:
+            await bot.send_message(admin, text, reply_markup=kb)
+            sent += 1
+        except Exception as e:
+            print("Adminga yuborib bo'lmadi:", admin, e)
+    if not sent:
+        set_setting(f"notified:{pid}", "")
+        await cb.answer("Adminga xabar yuborib bo'lmadi. Keyinroq urinib ko'ring.", show_alert=True)
+        return
+    await cb.answer("✅ So'rov adminga yuborildi. Tasdiqlangach kanal havolasi keladi.", show_alert=True)
+
+
+@dp.message(F.chat.type == "private", F.photo | F.document)
+async def receipt(m: Message):
+    u = m.from_user
+    upsert_user(u)
+    with sdb() as c:
+        r = c.execute("SELECT id, plan, amount FROM payments WHERE user_id=? "
+                      "AND status IN ('pending','expired') AND created>? ORDER BY id DESC LIMIT 1",
+                      (u.id, time.time() - 86400)).fetchone()
+    if not r:
+        await m.answer("Avval tarifni tanlang:", reply_markup=plans_kb())
+        return
+    if not ADMIN_IDS:
+        await m.answer("⚠️ Hozir to'lovni qabul qiladigan admin sozlanmagan. Keyinroq urinib ko'ring.")
+        return
+    pid, plan, amount = r
+    name = PLANS[plan][0]
+    caption = (f"💰 To'lov cheki #{pid}\n"
+               f"Foydalanuvchi: {u.full_name} (@{u.username or '-'})\n"
+               f"ID: {u.id}\nTarif: {name}\nSumma: {money(amount)} so'm")
+    kb = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="✅ Tasdiqlash", callback_data=f"pay_ok:{pid}"),
+        InlineKeyboardButton(text="❌ Rad etish", callback_data=f"pay_no:{pid}"),
+    ]])
+    for admin in ADMIN_IDS:
+        try:
+            if m.photo:
+                await bot.send_photo(admin, m.photo[-1].file_id, caption=caption, reply_markup=kb)
+            else:
+                await bot.send_document(admin, m.document.file_id, caption=caption, reply_markup=kb)
+        except Exception as e:
+            print("Adminga yuborib bo'lmadi:", admin, e)
+    await m.answer("✅ Chek qabul qilindi. Admin tekshirib, tez orada obunangizni faollashtiradi.")
+
+
+# ---------- obuna: admin qismi ----------
+@dp.callback_query(F.data.startswith("pay_"))
+async def pay_cb(cb: CallbackQuery):
+    if cb.from_user.id not in ADMIN_IDS:
+        await cb.answer("Faqat admin uchun", show_alert=True)
+        return
+    action, pid = cb.data.split(":")
+    pid = int(pid)
+    with sdb() as c:
+        r = c.execute("SELECT user_id, plan, status FROM payments WHERE id=?", (pid,)).fetchone()
+    if not r:
+        await cb.answer("To'lov topilmadi", show_alert=True)
+        return
+    uid, plan, status = r
+    if status not in ("pending", "expired"):
+        await cb.answer("Bu to'lov allaqachon ko'rib chiqilgan", show_alert=True)
+        return
+    if action == "pay_ok":
+        name, days, price = PLANS[plan]
+        new = extend(uid, days)
+        with sdb() as c:
+            c.execute("UPDATE payments SET status='approved' WHERE id=?", (pid,))
+        try:
+            await send_access(uid, f"✅ To'lov tasdiqlandi! {name} obuna faol.\n"
+                                   f"Tugash vaqti: {fmt_dt(new)}")
+        except Exception as e:
+            print("Foydalanuvchiga yozib bo'lmadi:", e)
+        label = "✅ Tasdiqlandi"
+    else:
+        with sdb() as c:
+            c.execute("UPDATE payments SET status='rejected' WHERE id=?", (pid,))
+        try:
+            await bot.send_message(uid, "❌ To'lovingiz tasdiqlanmadi. Qaytadan urinib ko'ring "
+                                        "yoki admin bilan bog'laning.", reply_markup=main_kb())
+        except Exception:
+            pass
+        label = "❌ Rad etildi"
+    await cb.message.edit_reply_markup(reply_markup=InlineKeyboardMarkup(
+        inline_keyboard=[[InlineKeyboardButton(text=label, callback_data="done")]]))
+    await cb.answer()
+
+
+@dp.message(Command("stats"), F.chat.type == "private")
+async def cmd_stats(m: Message):
+    if m.from_user.id not in ADMIN_IDS:
+        return
+    now = time.time()
+    with sdb() as c:
+        total = c.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+        active = c.execute("SELECT COUNT(*) FROM users WHERE expires_at>?", (now,)).fetchone()[0]
+        pending = c.execute("SELECT COUNT(*) FROM payments WHERE status='pending'").fetchone()[0]
+    await m.answer(f"📊 Foydalanuvchilar: {total}\n✅ Faol obuna: {active}\n⏳ Kutilayotgan to'lov: {pending}")
+
+
+@dp.message(Command("give"), F.chat.type == "private")
+async def cmd_give(m: Message):
+    if m.from_user.id not in ADMIN_IDS:
+        return
+    parts = (m.text or "").split()
+    if len(parts) != 3 or not parts[1].isdigit() or not parts[2].isdigit():
+        await m.answer("Ishlatish: /give <user_id> <kun>\nMasalan: /give 123456789 30")
+        return
+    uid, days = int(parts[1]), int(parts[2])
+    if not get_user(uid):
+        await m.answer("Bu foydalanuvchi botga hali /start bosmagan.")
+        return
+    new = extend(uid, days)
+    try:
+        await send_access(uid, f"✅ Admin sizga {days} kunlik obuna berdi.\nTugash vaqti: {fmt_dt(new)}")
+    except Exception as e:
+        print("Foydalanuvchiga yozib bo'lmadi:", e)
+    await m.answer(f"Berildi. Tugash vaqti: {fmt_dt(new)}")
+
+
+@dp.message(Command("link"), F.chat.type == "private")
+async def cmd_link(m: Message):
+    if m.from_user.id not in ADMIN_IDS:
+        return
+    link = await get_join_link()
+    await m.answer(f"Kanalga qo'shilish havolasi (faqat obunachilar qabul qilinadi):\n{link}" if link
+                   else "Havola yaratib bo'lmadi. Bot kanalda admin va «Havola orqali taklif qilish» huquqi bormi?")
+
+
+# ---------- kartaga tushgan pulni avtomatik aniqlash ----------
+def amount_regex(a):
+    s, groups = str(a), []
+    while s:
+        groups.insert(0, s[-3:])
+        s = s[:-3]
+    pat = r"[ \u00a0,.]?".join(groups)
+    return re.compile(r"(?<!\d)" + pat + r"(?:[.,]\d{1,2})?(?!\d)")
+
+
+def match_payment(text):
+    low = text.lower()
+    if any(w in low for w in EXPENSE_WORDS):
+        return None
+    with sdb() as c:
+        rows = c.execute("SELECT id, user_id, plan, amount FROM payments "
+                         "WHERE status='pending' AND created>?", (time.time() - PAY_WINDOW,)).fetchall()
+    for pid, uid, plan, amount in rows:
+        if amount_regex(amount).search(text):
+            return pid, uid, plan, amount
+    return None
+
+
+async def handle_bank_text(text):
+    found = match_payment(text)
+    if not found:
+        return None
+    pid, uid, plan, amount = found
+    with sdb() as c:
+        cur = c.execute("UPDATE payments SET status='approved' WHERE id=? AND status='pending'", (pid,))
+        ok = cur.rowcount == 1
+    if not ok:
+        return None
+    name, days, price = PLANS[plan]
+    new = extend(uid, days)
+    try:
+        await send_access(uid, f"✅ To'lov qabul qilindi ({money(amount)} so'm)! {name} obuna faol.\n"
+                               f"Tugash vaqti: {fmt_dt(new)}")
+    except Exception as e:
+        print("Foydalanuvchiga yozib bo'lmadi:", e)
+    for admin in ADMIN_IDS:
+        try:
+            await bot.send_message(admin, f"💰 Avto-tasdiq: #{pid}, foydalanuvchi {uid}, "
+                                          f"{name}, {money(amount)} so'm")
+        except Exception:
+            pass
+    return pid
+
+
+@dp.message(Command("testbank"), F.chat.type == "private")
+async def cmd_testbank(m: Message):
+    if m.from_user.id not in ADMIN_IDS:
+        return
+    text = (m.text or "").partition(" ")[2]
+    if not text:
+        await m.answer("Ishlatish: /testbank <bankdan kelgan xabar matni>")
+        return
+    found = match_payment(text)
+    with sdb() as c:
+        amounts = [r[0] for r in c.execute("SELECT amount FROM payments WHERE status='pending'").fetchall()]
+    if found:
+        await m.answer(f"✅ Mos to'lov topildi: #{found[0]}, summa {money(found[3])} so'm "
+                       f"(sinov, tasdiqlanmadi).")
+    else:
+        await m.answer("❌ Mos to'lov topilmadi.\nKutilayotgan summalar: "
+                       + (", ".join(money(a) for a in amounts) or "yo'q"))
+
+
+async def setup_bank_listener(client):
+    if not BANK_CHATS:
+        print("BANK_CHATS yo'q: to'lov avtomatik aniqlanmaydi (admin tasdiqlaydi).")
+        return
+    resolved = []
+    for item in BANK_CHATS:
+        try:
+            if item.lower() == "me":
+                resolved.append("me")
+            elif item.lstrip("-").isdigit():
+                resolved.append(await client.get_input_entity(int(item)))
+            else:
+                resolved.append(await client.get_input_entity(item.lstrip("@")))
+        except Exception as e:
+            print("Bank chati topilmadi:", item, e)
+    if not resolved:
+        print("Hech bir bank chati topilmadi, avto-to'lov o'chiq.")
+        return
+
+    @client.on(events.NewMessage(chats=resolved))
+    async def bank_handler(event):
+        text = event.raw_text or ""
+        pid = await handle_bank_text(text)
+        print("Bank xabari keldi, mos to'lov:", pid)
+
+    print("Bank xabarlari tinglanmoqda:", BANK_CHATS)
+
+
+# ---------- kanaldagi yuk postlari tugmalari ----------
+def get_post_info(chat_id, msg_id):
+    with cdb() as c:
+        row = c.execute("SELECT source_url, phone, source_title, status FROM posts "
+                        "WHERE chat_id=? AND msg_id=?", (chat_id, msg_id)).fetchone()
+    if not row:
+        return "", "", "", ""
+    return row[0] or "", row[1] or "", row[2] or "", row[3] or ""
+
+
+@dp.callback_query(F.data.in_({"source", "accept", "dispatcher", "done"}))
+async def channel_cb(cb: CallbackQuery):
+    action = cb.data
+    if action == "done":
+        await cb.answer()
+        return
+    msg = cb.message
+    if msg is None:
+        await cb.answer()
+        return
+    uid = cb.from_user.id
+    if not is_active(uid):
+        await cb.answer("Obunangiz tugagan. Botga kirib to'lov qiling.", show_alert=True)
+        return
+
+    chat_id, msg_id = msg.chat.id, msg.message_id
+    src_url, phone, title, status = get_post_info(chat_id, msg_id)
+
+    if action == "source":
+        if title or src_url:
+            await cb.answer(f"📍 Manba: {title or 'Nomaʼlum'}\n{src_url}"[:200], show_alert=True)
+        else:
+            await cb.answer("Manba ma'lumoti topilmadi", show_alert=True)
+
+    elif action == "accept":
+        if status == "accepted":
+            await cb.answer("Bu yuk allaqachon qabul qilingan.", show_alert=True)
+            return
+        dm = msg.text or ""
+        if title or src_url:
+            dm += f"\n\n📍 Manba: {title}\n{src_url}"
+        try:
+            await bot.send_message(uid, dm)
+        except TelegramForbiddenError:
+            await cb.answer("Avval botga kirib /start bosing.", show_alert=True)
+            return
+        with cdb() as c:
+            c.execute("UPDATE posts SET status='accepted' WHERE chat_id=? AND msg_id=?",
+                      (chat_id, msg_id))
+        await msg.edit_reply_markup(reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="🔗 Manbani ochish", callback_data="source")],
+            [InlineKeyboardButton(text="✅ Qabul qilindi", callback_data="done")],
+        ]))
+        await cb.answer("Qabul qilindi! E'lon botga yuborildi.")
+
+    elif action == "dispatcher":
+        with cdb() as c:
+            c.execute("UPDATE posts SET status='dispatcher' WHERE chat_id=? AND msg_id=?",
+                      (chat_id, msg_id))
+            if phone:
+                c.execute("INSERT OR IGNORE INTO dispatchers(phone) VALUES(?)", (phone,))
+        try:
+            await msg.delete()
+            await cb.answer("Dispetcher bazasiga qo'shildi, e'lon o'chirildi.", show_alert=True)
+        except Exception:
+            await cb.answer("Raqam bazaga qo'shildi, lekin e'lonni o'chira olmadim. "
+                            "Botga «Xabarlarni o'chirish» huquqini bering.", show_alert=True)
+
+
+# ---------- muddat tugaganlarni kanaldan chiqarish ----------
+async def expiry_loop():
+    while True:
+        try:
+            now = time.time()
+            with sdb() as c:
+                expired = [r[0] for r in c.execute(
+                    "SELECT user_id FROM users WHERE expires_at>0 AND expires_at<=? AND kicked=0",
+                    (now,)).fetchall()]
+                soon = [r[0] for r in c.execute(
+                    "SELECT user_id FROM users WHERE expires_at>? AND expires_at<=? AND reminded=0",
+                    (now, now + 3 * 3600)).fetchall()]
+
+            for uid in soon:
+                update_user(uid, reminded=1)
+                try:
+                    await bot.send_message(uid, "⏰ Obunangiz 3 soatdan kam vaqtda tugaydi. "
+                                                "Uzilish bo'lmasligi uchun oldindan to'lang.",
+                                           reply_markup=main_kb())
+                except Exception:
+                    pass
+
+            for uid in expired:
+                if uid in ADMIN_IDS:
+                    update_user(uid, kicked=1)
+                    continue
+                try:
+                    await bot.ban_chat_member(TARGET_CHAT_ID, uid)
+                    await bot.unban_chat_member(TARGET_CHAT_ID, uid, only_if_banned=True)
+                except Exception as e:
+                    print("Kanaldan chiqarib bo'lmadi:", uid, e)
+                    continue
+                update_user(uid, kicked=1)
+                try:
+                    await bot.send_message(uid, "⛔ Obuna muddatingiz tugadi va kanaldan chiqarildingiz.\n\n"
+                                                + tariff_text() + "\n\nQayta kirish uchun to'lov qiling.",
+                                           reply_markup=main_kb())
+                except Exception:
+                    pass
+        except Exception as e:
+            print("expiry_loop xatosi:", e)
+        await asyncio.sleep(120)
