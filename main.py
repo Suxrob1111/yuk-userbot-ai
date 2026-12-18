@@ -490,10 +490,6 @@ async def main():
     client = TelegramClient(session, int(api_id), api_hash)
 
 
-
-        session = str(BASE / (os.getenv("SESSION_NAME") or "yuk_userbot_session"))
-    client = TelegramClient(session, int(api_id), api_hash)
-
     flt = ub.AICargoFilter()
     excluded = ub._get_excluded_output_chats() | {CHANNEL_ID}
     send_lock = asyncio.Lock()
