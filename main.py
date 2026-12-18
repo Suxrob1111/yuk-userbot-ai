@@ -477,8 +477,6 @@ async def main():
             break
         except Exception as exc:
             log.warning("Telegramga ulanib bo'lmadi (%s/10): %s", attempt + 1, exc)
-            await asyncio.sleep(5)
-    else:
     api_id = (os.getenv("API_ID") or "").strip()
     api_hash = (os.getenv("API_HASH") or "").strip()
     if not api_id or not api_hash:
@@ -490,9 +488,6 @@ async def main():
         session = str(BASE / (os.getenv("SESSION_NAME") or "yuk_userbot_session"))
     client = TelegramClient(session, int(api_id), api_hash)
 
-
-    @client.on(events.NewMessage(incoming=True))
-    async def on_new(event):
         if event.is_private or (event.chat_id in excluded):
             return
         raw = (event.raw_text or "").strip()
