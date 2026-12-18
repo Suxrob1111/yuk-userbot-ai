@@ -491,7 +491,7 @@ async def main():
     async def on_new(event):
         if event.is_private or (event.chat_id in excluded):
             return
-
+        excluded = set()
         @client.on(events.NewMessage(incoming=True))
         async def on_new(event):
             if event.is_private or (event.chat_id in excluded):
