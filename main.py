@@ -18,6 +18,7 @@ from aiogram.types import (CallbackQuery, ChatJoinRequest, InlineKeyboardButton,
 from dotenv import load_dotenv
 from telethon import TelegramClient, events
 from telethon.tl.types import Channel, Chat
+from telethon.sessions import StringSession
 
 import userbot as ub  # filtrlar va ro'yxatlar shu yerdan olinadi
 
@@ -483,8 +484,13 @@ async def main():
     api_id, api_hash = os.getenv("API_ID", "").strip(), os.getenv("API_HASH", "").strip()
     if not api_id or not api_hash:
         raise ValueError(".env ichida API_ID va API_HASH yo'q")
-    session = str(BASE / (os.getenv("SESSION_NAME") or "yuk_userbot_session"))
+        session_str = os.getenv("SESSION_STRING", "").strip()
+    if session_str:
+        session = StringSession(session_str)
+    else:
+        session = str(BASE / (os.getenv("SESSION_NAME") or "yuk_userbot_session"))
     client = TelegramClient(session, int(api_id), api_hash)
+
     flt = ub.AICargoFilter()
     excluded = ub._get_excluded_output_chats() | {CHANNEL_ID}
     send_lock = asyncio.Lock()
