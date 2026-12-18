@@ -479,9 +479,10 @@ async def main():
             log.warning("Telegramga ulanib bo'lmadi (%s/10): %s", attempt + 1, exc)
             await asyncio.sleep(5)
     else:
-        raise RuntimeError("Telegram API ga ulanib bo'lmadi. VPN/internetni tekshiring.")
+    api_id = (os.getenv("API_ID") or "").strip()
+    api_hash = (os.getenv("API_HASH") or "").strip()
     if not api_id or not api_hash:
-        raise ValueError(".env ichida API_ID va API_HASH yo'q")
+        raise ValueError("Environment ichida API_ID va API_HASH yo'q")
     session_str = (os.getenv("SESSION_STRING") or "").strip()
     if session_str:
         session = StringSession(session_str)
@@ -489,10 +490,6 @@ async def main():
         session = str(BASE / (os.getenv("SESSION_NAME") or "yuk_userbot_session"))
     client = TelegramClient(session, int(api_id), api_hash)
 
-
-    flt = ub.AICargoFilter()
-    excluded = ub._get_excluded_output_chats() | {CHANNEL_ID}
-    send_lock = asyncio.Lock()
 
     @client.on(events.NewMessage(incoming=True))
     async def on_new(event):
