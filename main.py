@@ -487,21 +487,27 @@ async def main():
     else:
         session = str(BASE / (os.getenv("SESSION_NAME") or "yuk_userbot_session"))
     client = TelegramClient(session, int(api_id), api_hash)
+    @client.on(events.NewMessage(incoming=True))
+    async def on_new(event):
+        if event.is_private or (event.chat_id in excluded):
+            return
 
- if event.is_private or (event.chat_id in excluded):
-        return
-    raw = (event.raw_text or "").strip()
-    if not raw:
-        return
-    chat = await event.get_chat()
-    is_ch = isinstance(chat, Channel) and not getattr(chat, "megagroup", False)
-    is_grp = isinstance(chat, Chat) or (isinstance(chat, Channel) and getattr(chat, "megagroup", False))
-    if not (is_ch or is_grp):
-        return
-    title = getattr(chat, "title", "") or str(event.chat_id)
-    uname = getattr(chat, "username", "") or ""
-    if ub._is_lorry_source(title, uname):
-        return
+        @client.on(events.NewMessage(incoming=True))
+        async def on_new(event):
+            if event.is_private or (event.chat_id in excluded):
+                return
+            raw = (event.raw_text or "").strip()
+            if not raw:
+                return
+            chat = await event.get_chat()
+            is_ch = isinstance(chat, Channel) and not getattr(chat, "megagroup", False)
+            is_grp = isinstance(chat, Chat) or (isinstance(chat, Channel) and getattr(chat, "megagroup", False))
+            if not (is_ch or is_grp):
+                return
+            title = getattr(chat, "title", "") or str(event.chat_id)
+            uname = getattr(chat, "username", "") or ""
+        if ub._is_lorry_source(title, uname):
+            return
 
 
         clean = ub._normalize_text(raw)
