@@ -480,15 +480,15 @@ async def main():
             await asyncio.sleep(5)
     else:
         raise RuntimeError("Telegram API ga ulanib bo'lmadi. VPN/internetni tekshiring.")
-
-    api_id, api_hash = os.getenv("API_ID", "").strip(), os.getenv("API_HASH", "").strip()
     if not api_id or not api_hash:
-session_str = (os.getenv("SESSION_STRING") or "").strip()
-if session_str:
-    session = StringSession(session_str)
-else:
-    session = str(BASE / (os.getenv("SESSION_NAME") or "yuk_userbot_session"))
-client = TelegramClient(session, int(api_id), api_hash)
+        raise ValueError(".env ichida API_ID va API_HASH yo'q")
+    session_str = (os.getenv("SESSION_STRING") or "").strip()
+    if session_str:
+        session = StringSession(session_str)
+    else:
+        session = str(BASE / (os.getenv("SESSION_NAME") or "yuk_userbot_session"))
+    client = TelegramClient(session, int(api_id), api_hash)
+
 
 
         session = str(BASE / (os.getenv("SESSION_NAME") or "yuk_userbot_session"))
