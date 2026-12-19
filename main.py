@@ -17,10 +17,15 @@ from aiogram.types import (CallbackQuery, ChatJoinRequest, InlineKeyboardButton,
                            InlineKeyboardMarkup, Message)
 from dotenv import load_dotenv
 from telethon import TelegramClient, events
-from telethon.tl.types import Channel, Chat
 from telethon.sessions import StringSession
+from telethon.tl.types import Channel, Chat
 
 import userbot as ub  # filtrlar va ro'yxatlar shu yerdan olinadi
+
+try:
+    import filters as flt  # agar alohida filters.py moduli bo'lsa
+except ImportError:
+    flt = ub
 
 BASE = Path(__file__).resolve().parent
 load_dotenv(BASE / ".env", override=True)
@@ -42,7 +47,8 @@ BLOCK_SOURCES = ("targo",)                    # shu so'z bor kanal/guruhdan olin
 BLOCK_TEXT = ("targo", "#free")               # matnda shular bo'lsa olinmaydi
 GREETING = re.compile(
     r"^\s*(assalomu\s+alaykum|assalomu\s+aleykum|assalom\s+alaykum|assalomualaykum|salom)\b[\s,.!:\-]*",
-    re.I)
+    re.I,
+)
 
 PLANS = {
     "1": ("1 kunlik", 1, 10000),
@@ -142,10 +148,14 @@ def is_dispatcher(phone: str) -> bool:
 def kb_main() -> InlineKeyboardMarkup:
     rows = [[InlineKeyboardButton(text="📺 Kanalga kirish", callback_data="join")]]
     for key, (name, _d, price) in PLANS.items():
-        rows.append([InlineKeyboardButton(text=f"💳 {name} — {money(price)} so'm",
-                                          callback_data=f"buy:{key}")])
-    rows.append([InlineKeyboardButton(text="📩 SMS xabar", callback_data="sms"),
-                 InlineKeyboardButton(text="⏳ Limitim", callback_data="me")])
+        rows.append([InlineKeyboardButton(
+            text=f"💳 {name} — {money(price)} so'm",
+            callback_data=f"buy:{key}",
+        )])
+    rows.append([
+        InlineKeyboardButton(text="📩 SMS xabar", callback_data="sms"),
+        InlineKeyboardButton(text="⏳ Limitim", callback_data="me"),
+    ])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -162,8 +172,11 @@ async def cmd_start(m: Message):
     uid = m.from_user.id
     upsert_user(uid, m.from_user.username, m.from_user.full_name)
     if grant_trial(uid):
-        await m.answer(f"🎁 <b>Sizga {FREE_HOURS} soatlik bepul limit berildi!</b>\n\n"
-                       "Kanalga kirish uchun pastdagi tugmani bosing.", reply_markup=kb_main())
+        await m.answer(
+            f"🎁 <b>Sizga {FREE_HOURS} soatlik bepul limit berildi!</b>\n\n"
+            "Kanalga kirish uchun pastdagi tugmani bosing.",
+            reply_markup=kb_main(),
+        )
     else:
         await m.answer(f"👋 Xush kelibsiz!\n{left_text(uid)}", reply_markup=kb_main())
 
@@ -199,7 +212,6 @@ async def cb_join(cb: CallbackQuery):
     )
 
 
-
 @dp.chat_join_request()
 async def on_join_request(req: ChatJoinRequest):
     if req.chat.id != CHANNEL_ID:
@@ -213,9 +225,12 @@ async def on_join_request(req: ChatJoinRequest):
     else:
         await req.decline()
         try:
-            await bot.send_message(req.user_chat_id,
-                                   "⛔ Kanalga kirish uchun avval botdan obuna bo'ling.\n"
-                                   f"👉 @{BOT_USERNAME}", reply_markup=kb_main())
+            await bot.send_message(
+                req.user_chat_id,
+                "⛔ Kanalga kirish uchun avval botdan obuna bo'ling.\n"
+                f"👉 @{BOT_USERNAME}",
+                reply_markup=kb_main(),
+            )
         except Exception:
             pass
 
@@ -229,7 +244,8 @@ async def cb_buy(cb: CallbackQuery):
     await cb.message.answer(
         f"💳 <b>{name}</b> — {money(price)} so'm\n\n"
         f"Karta: <code>{PAY_CARD}</code>\n{html.escape(PAY_OWNER)}\n\n"
-        "To'lovni qilib, <b>chek rasmini shu yerga yuboring</b>. Admin tasdiqlagach kanalga kirasiz.")
+        "To'lovni qilib, <b>chek rasmini shu yerga yuboring</b>. Admin tasdiqlagach kanalga kirasiz."
+    )
 
 
 @dp.message(F.photo, F.chat.type == "private")
@@ -239,17 +255,22 @@ async def on_check(m: Message):
         await m.answer("Avval tarifni tanlang:", reply_markup=kb_main())
         return
     with db() as c:
-        pid = c.execute("INSERT INTO payments(user_id, plan) VALUES(?,?)",
-                        (m.from_user.id, key)).lastrowid
+        pid = c.execute(
+            "INSERT INTO payments(user_id, plan) VALUES(?,?)",
+            (m.from_user.id, key),
+        ).lastrowid
     name, _d, price = PLANS[key]
     await bot.send_photo(
-        ADMIN_ID, m.photo[-1].file_id,
+        ADMIN_ID,
+        m.photo[-1].file_id,
         caption=f"💰 To'lov #{pid}\n👤 {html.escape(m.from_user.full_name)} "
                 f"(@{m.from_user.username or '-'}) id={m.from_user.id}\n"
                 f"📦 {name} — {money(price)} so'm",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
             InlineKeyboardButton(text="✅ Tasdiqlash", callback_data=f"ok:{pid}"),
-            InlineKeyboardButton(text="❌ Rad etish", callback_data=f"no:{pid}")]]))
+            InlineKeyboardButton(text="❌ Rad etish", callback_data=f"no:{pid}"),
+        ]]),
+    )
     await m.answer("✅ Chek adminga yuborildi. Tasdiqlanishini kuting.")
 
 
@@ -264,14 +285,19 @@ async def cb_admin(cb: CallbackQuery):
         if not p or p["status"] != "new":
             await cb.answer("Allaqachon ko'rib chiqilgan", show_alert=True)
             return
-        c.execute("UPDATE payments SET status=? WHERE id=?",
-                  ("paid" if act == "ok" else "rejected", int(pid)))
+        c.execute(
+            "UPDATE payments SET status=? WHERE id=?",
+            ("paid" if act == "ok" else "rejected", int(pid)),
+        )
     uid = p["user_id"]
     if act == "ok":
         name, days, _ = PLANS[p["plan"]]
         add_seconds(uid, days * 86400)
-        await bot.send_message(uid, f"✅ To'lov tasdiqlandi: <b>{name}</b>\n{left_text(uid)}",
-                               reply_markup=kb_main())
+        await bot.send_message(
+            uid,
+            f"✅ To'lov tasdiqlandi: <b>{name}</b>\n{left_text(uid)}",
+            reply_markup=kb_main(),
+        )
         await cb.message.edit_caption(caption=(cb.message.caption or "") + "\n\n✅ TASDIQLANDI")
     else:
         await bot.send_message(uid, "❌ To'lov tasdiqlanmadi. Admin bilan bog'laning.")
@@ -301,7 +327,8 @@ async def cmd_setup(m: Message):
         CHANNEL_ID,
         "Assalomu alaykum! Bu premium guruh — <b>birinchi qo'l yuklar</b> markazi.\n"
         "🚚 Faqat O'zbekiston bo'ylab yuklar.\n"
-        "✅ Yukni olish uchun «Qabul qilish», dispecher bo'lsa «Bu dispech» tugmasini bosing.")
+        "✅ Yukni olish uchun «Qabul qilish», dispecher bo'lsa «Bu dispech» tugmasini bosing.",
+    )
     await bot.pin_chat_message(CHANNEL_ID, msg.message_id)
 
 
@@ -309,15 +336,21 @@ async def cmd_setup(m: Message):
 @dp.callback_query(F.data == "sms")
 async def cb_sms(cb: CallbackQuery):
     link = f"https://t.me/{BOT_USERNAME}"
-    text = (f"{link} dispecherlarning asl yordamchisi!\n"
-            "Biz sizga birinchi qo'l yuklarni topib beramiz.\n\n"
-            f"Premium guruhdan {FREE_HOURS} soat bepul foydalaning!")
+    text = (
+        f"{link} dispecherlarning asl yordamchisi!\n"
+        "Biz sizga birinchi qo'l yuklarni topib beramiz.\n\n"
+        f"Premium guruhdan {FREE_HOURS} soat bepul foydalaning!"
+    )
     await cb.answer()
     await cb.message.answer(
         f"📩 <b>SMS / xabar matni</b> (nusxa olib yuboring):\n\n<code>{html.escape(text)}</code>",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(text="📤 Telegramda ulashish",
-                                 url=f"https://t.me/share/url?url={quote(link)}&text={quote(text)}")]]))
+            InlineKeyboardButton(
+                text="📤 Telegramda ulashish",
+                url=f"https://t.me/share/url?url={quote(link)}&text={quote(text)}",
+            )
+        ]]),
+    )
 
 
 # ---------------------------------------------------------------- Kanal tugmalari
@@ -325,8 +358,10 @@ async def cb_sms(cb: CallbackQuery):
 async def cb_post(cb: CallbackQuery):
     chat_id, msg_id = cb.message.chat.id, cb.message.message_id
     with db() as c:
-        row = c.execute("SELECT phone FROM posts WHERE chat_id=? AND msg_id=?",
-                        (chat_id, msg_id)).fetchone()
+        row = c.execute(
+            "SELECT phone FROM posts WHERE chat_id=? AND msg_id=?",
+            (chat_id, msg_id),
+        ).fetchone()
         phone = row["phone"] if row else ""
         if cb.data == "accept":
             c.execute("UPDATE posts SET status='accepted' WHERE chat_id=? AND msg_id=?", (chat_id, msg_id))
@@ -338,7 +373,8 @@ async def cb_post(cb: CallbackQuery):
             label, alert = "🚫 Dispech deb belgilandi", "Dispecher bazasiga qo'shildi!"
     try:
         await cb.message.edit_reply_markup(reply_markup=InlineKeyboardMarkup(
-            inline_keyboard=[[InlineKeyboardButton(text=label, callback_data="done")]]))
+            inline_keyboard=[[InlineKeyboardButton(text=label, callback_data="done")]]
+        ))
     except Exception:
         pass
     await cb.answer(alert, show_alert=(cb.data == "dispatcher"))
@@ -354,8 +390,10 @@ async def expiry_loop():
     while True:
         try:
             with db() as c:
-                rows = c.execute("SELECT user_id FROM users WHERE in_channel=1 AND expires_at<?",
-                                 (int(time.time()),)).fetchall()
+                rows = c.execute(
+                    "SELECT user_id FROM users WHERE in_channel=1 AND expires_at<?",
+                    (int(time.time()),),
+                ).fetchall()
             for r in rows:
                 uid = r["user_id"]
                 if uid == ADMIN_ID:
@@ -368,8 +406,12 @@ async def expiry_loop():
                 with db() as c:
                     c.execute("UPDATE users SET in_channel=0 WHERE user_id=?", (uid,))
                 try:
-                    await bot.send_message(uid, "⛔ Limitingiz tugadi, guruhdan chiqarildingiz.\n"
-                                                "Davom etish uchun tarif tanlang:", reply_markup=kb_main())
+                    await bot.send_message(
+                        uid,
+                        "⛔ Limitingiz tugadi, guruhdan chiqarildingiz.\n"
+                        "Davom etish uchun tarif tanlang:",
+                        reply_markup=kb_main(),
+                    )
                 except Exception:
                     pass
         except Exception as exc:
@@ -393,10 +435,12 @@ REGIONS = [
     ("Namangan", ("namangan",)),
     ("Qoraqalpog'iston", ("nukus", "qoraqalpo")),
 ]
-TRANSPORTS = [("Fura", "fura"), ("Tent", "tent"), ("Ref", "ref"), ("Gazel", "gazel"),
-              ("Labo", "labo"), ("Isuzu", "isuzu"), ("Kamaz", "kamaz"), ("Damas", "damas"),
-              ("Sprinter", "sprinter"), ("Tral", "tral"), ("MAN", "man"), ("DAF", "daf"),
-              ("Volvo", "volvo")]
+TRANSPORTS = [
+    ("Fura", "fura"), ("Tent", "tent"), ("Ref", "ref"), ("Gazel", "gazel"),
+    ("Labo", "labo"), ("Isuzu", "isuzu"), ("Kamaz", "kamaz"), ("Damas", "damas"),
+    ("Sprinter", "sprinter"), ("Tral", "tral"), ("MAN", "man"), ("DAF", "daf"),
+    ("Volvo", "volvo"),
+]
 
 
 def extract_route(low: str) -> str:
@@ -447,8 +491,12 @@ def is_multi_cargo(text: str) -> bool:
 def build_card(clean: str, phone: str, url: str) -> str:
     low = clean.lower()
     lines = ["🚚 <b>YUK BOR</b>"]
-    for icon, val in (("📍", extract_route(low)), ("🚛", extract_transport(low)),
-                      ("⚖️", extract_weight(low)), ("📞", phone)):
+    for icon, val in (
+        ("📍", extract_route(low)),
+        ("🚛", extract_transport(low)),
+        ("⚖️", extract_weight(low)),
+        ("📞", phone),
+    ):
         if val:
             lines.append(f"{icon} {html.escape(val)}")
     short = clean if len(clean) <= 350 else clean[:350] + "…"
@@ -466,6 +514,11 @@ def msg_url(chat, chat_id, msg_id) -> str:
     return f"https://t.me/c/{s[4:]}/{msg_id}" if s.startswith("-100") else ""
 
 
+def _filter_check(fn_name: str, *args) -> bool:
+    fn = getattr(flt, fn_name, None) or getattr(ub, fn_name, None)
+    return bool(fn(*args)) if callable(fn) else False
+
+
 # ---------------------------------------------------------------- Userbot + ishga tushirish
 async def main():
     global BOT_USERNAME
@@ -477,38 +530,38 @@ async def main():
             break
         except Exception as exc:
             log.warning("Telegramga ulanib bo'lmadi (%s/10): %s", attempt + 1, exc)
+
     api_id = (os.getenv("API_ID") or "").strip()
     api_hash = (os.getenv("API_HASH") or "").strip()
     if not api_id or not api_hash:
         raise ValueError("Environment ichida API_ID va API_HASH yo'q")
+
     session_str = (os.getenv("SESSION_STRING") or "").strip()
     if session_str:
         session = StringSession(session_str)
     else:
         session = str(BASE / (os.getenv("SESSION_NAME") or "yuk_userbot_session"))
+
     client = TelegramClient(session, int(api_id), api_hash)
+    excluded: set[int] = set()
+    send_lock = asyncio.Lock()
+
     @client.on(events.NewMessage(incoming=True))
     async def on_new(event):
         if event.is_private or (event.chat_id in excluded):
             return
-        excluded = set()
-        @client.on(events.NewMessage(incoming=True))
-        async def on_new(event):
-            if event.is_private or (event.chat_id in excluded):
-                return
-            raw = (event.raw_text or "").strip()
-            if not raw:
-                return
-            chat = await event.get_chat()
-            is_ch = isinstance(chat, Channel) and not getattr(chat, "megagroup", False)
-            is_grp = isinstance(chat, Chat) or (isinstance(chat, Channel) and getattr(chat, "megagroup", False))
-            if not (is_ch or is_grp):
-                return
-            title = getattr(chat, "title", "") or str(event.chat_id)
-            uname = getattr(chat, "username", "") or ""
+        raw = (event.raw_text or "").strip()
+        if not raw:
+            return
+        chat = await event.get_chat()
+        is_ch = isinstance(chat, Channel) and not getattr(chat, "megagroup", False)
+        is_grp = isinstance(chat, Chat) or (isinstance(chat, Channel) and getattr(chat, "megagroup", False))
+        if not (is_ch or is_grp):
+            return
+        title = getattr(chat, "title", "") or str(event.chat_id)
+        uname = getattr(chat, "username", "") or ""
         if ub._is_lorry_source(title, uname):
             return
-
 
         clean = ub._normalize_text(raw)
 
@@ -521,28 +574,38 @@ async def main():
         if len(clean) > MAX_LEN or is_multi_cargo(clean):
             return
 
-        if ub._is_mostly_symbols_or_short(clean) or flt._is_blocked(clean) or flt._is_foreign_cargo(clean):
+        if (
+            ub._is_mostly_symbols_or_short(clean)
+            or _filter_check("_is_blocked", clean)
+            or _filter_check("_is_foreign_cargo", clean)
+        ):
             return
-        is_main = flt._is_main_source(event.chat_id, title, uname)
+        is_main = _filter_check("_is_main_source", event.chat_id, title, uname)
         if getattr(event.message, "fwd_from", None) and not is_main:
             return
-        if not is_main and not flt._has_uzbekistan_cargo_signals(clean):
+        if not is_main and not _filter_check("_has_uzbekistan_cargo_signals", clean):
             return
         phone = extract_phone(clean)
         if not phone or is_dispatcher(phone):
             return
-        if flt._is_duplicate(clean):
+        if _filter_check("_is_duplicate", clean):
             return
 
         url = msg_url(chat, event.chat_id, event.message.id)
         card = build_card(clean, phone, url)
         async with send_lock:
             try:
-                sent = await bot.send_message(CHANNEL_ID, card, reply_markup=kb_post(),
-                                              disable_web_page_preview=True)
+                sent = await bot.send_message(
+                    CHANNEL_ID,
+                    card,
+                    reply_markup=kb_post(),
+                    disable_web_page_preview=True,
+                )
                 with db() as c:
-                    c.execute("INSERT OR REPLACE INTO posts(chat_id,msg_id,source_url,phone) VALUES(?,?,?,?)",
-                              (CHANNEL_ID, sent.message_id, url, phone))
+                    c.execute(
+                        "INSERT OR REPLACE INTO posts(chat_id,msg_id,source_url,phone) VALUES(?,?,?,?)",
+                        (CHANNEL_ID, sent.message_id, url, phone),
+                    )
                 log.info("Yuk yuborildi (manba=%s)", title)
             except Exception as exc:
                 log.error("Guruhga yuborib bo'lmadi: %s", exc)
